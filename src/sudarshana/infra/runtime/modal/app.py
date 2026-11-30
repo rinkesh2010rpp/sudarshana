@@ -7,10 +7,10 @@ method — which verifies the sender, drops updates it has already seen
 (Telegram resends anything it thinks timed out), spawns the real work and
 returns immediately, and runs the message through a LangChain "deep
 agent": a model with write_todos plus a LocalShellBackend rooted at a
-persistent Modal Volume (file tools + execute_command).
+persistent Modal Volume (file tools + execute).
 
 Continuity comes from files the agent maintains on the Volume:
-VISION.md, ROADMAP.md, actions/<id>.md, logs/<date>.md.
+VISION.md, memory/roadmap.json, actions/<id>.md, logs/<date>.md.
 Every turn (Telegram and scheduled) also runs on one checkpointed
 conversation thread (SqliteSaver on the Volume) that keeps the full
 history — tool calls and results included — and is condensed by
@@ -22,7 +22,7 @@ sends it (a Telegram turn back to Telegram, an hourly turn to the owner's
 notifier), and the full message trace is printed to the modal logs.
 
 External A2A agents (find, register, call at runtime) come from the
-a2a-hotplug package; Rinkesh controls them with /agents on Telegram.
+a2a-hotplug package; Rinkesh controls them with /agents in his chat.
 The web endpoints share the app: telegram-webhook (Telegram's door),
 status-api (read-only turn status), inbox-api (the visitor inbox) and
 control-api (`/control`). See README.md.

@@ -56,8 +56,8 @@ def _jev_choice(text: str, *, instructions: str, criteria: dict, timeout: float,
 
     Returns {"ran": True, "verdict": <a criteria key>, "confidence": float,
              "probabilities": {label: p}} on a clean decision, or
-    {"ran": False, "error": <short reason>} on ANY failure. Shared by the inbox
-    triager and the tool-result screen.
+    {"ran": False, "error": <short reason>} on ANY failure. Used by the inbox
+    triager; the tool screen goes through Taster instead.
 
     The payload shape is OpenRouter's decisions endpoint, verified live:
     POST /api/alpha/decisions  {model, state, questions:{name:{type, instructions,

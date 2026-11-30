@@ -5,10 +5,10 @@ from sudarshana.core.config import VOLUME_PATH
 from sudarshana.safety.tool_screen import _injection_judge
 
 # --- External A2A agents (a2a-hotplug) ---------------------------------------
-# The store is a named modal.Dict so every container and the Telegram
-# /agents command share one list (a JSON file on the Volume can't do that:
-# reload() fails while checkpoints.db is open). Calls are logged per container
-# per day, committed by the turn's existing volume.commit().
+# The store is the a2a KVStore (a named modal.Dict on Modal) so every
+# container and the /agents command share one list (a JSON file on the Volume
+# can't do that: reload() fails while checkpoints.db is open). Calls are logged
+# per container per day, committed by the turn's existing storage commit.
 A2A_DICT_NAME = "sudarshana-a2a-agents"
 A2A_LOG_DIR = os.path.join(VOLUME_PATH, "a2a-calls")
 A2A_CARD_SCREEN_THRESHOLD = 0.85
@@ -70,7 +70,8 @@ AGENTS_HELP = (
 
 
 def _agents_command(a2a, text: str) -> str:
-    """Rinkesh's /agents controls, run in the webhook without involving the model."""
+    """Rinkesh's /agents controls, run by telegram_turn and chat_turn without
+    involving the model."""
     args = text.split()[1:]
     if not args:
         recs = a2a.list_agents()

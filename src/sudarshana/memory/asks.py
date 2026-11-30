@@ -6,7 +6,7 @@ from sudarshana.core.config import VOLUME_PATH
 # --- asks: what the agent needs from Rinkesh ----------------------------------
 # Code owns this list so it can't go stale the way hand-kept lists did (PR #64
 # sat in state.md's "his:" line, and PR #61 in asks.json, for days after each
-# merged). ask_rinkesh sends one Telegram message and records the ask;
+# merged). ask_rinkesh sends one message to his chat and records the ask;
 # resolve_ask closes it; an ask nobody re-confirms lapses by itself.
 #
 # Stored in /data/memory/asks.json, the file /control's overview already

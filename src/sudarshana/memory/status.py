@@ -23,7 +23,7 @@ STATUS_RECORDS_TTL_SECONDS = 36 * 3600
 STATUS_RECORDS_KEEP = 60
 # An unclosed record older than this can't be a live turn — it's a zombie from a
 # turn that died before _status_turn_end, and must not be handed `current`.
-# This is the turn cap itself (record_timeout=1500), not a round 30 minutes: with
+# This is the turn cap itself (the Modal class's timeout=1500), not a round 30 minutes: with
 # 1800 a crashed turn read as "running" and healthy for the extra 5 minutes after
 # the container could no longer possibly be alive.
 STATUS_ZOMBIE_TTL_SECONDS = 1500
@@ -50,7 +50,7 @@ def _status_guard(fn):
 
 @_status_guard
 def _status_turn_start(deps, state: str) -> str:
-    """Record that a turn of `state` (running-telegram/hourly/self-task) began.
+    """Record that a turn of `state` (running-telegram/hourly/chat) began.
 
     Writes a fresh immutable per-turn record (unique key -> safe under
     concurrent turns) and sets `current` + a fresh `current_trace`. Returns the
