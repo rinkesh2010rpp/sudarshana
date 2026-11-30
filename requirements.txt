@@ -6,9 +6,9 @@ fastapi[standard]
 deepagents>=0.7.22
 langchain-openai
 # ChatOpenRouter — keeps the model's reasoning on each AIMessage and sends it
-# back on later calls (see the USE_OPENROUTER branch in setup()).
+# back on later calls (see the USE_OPENROUTER branch in build_agent(), core/agent.py).
 langchain-openrouter
-# DuckDuckGo web search (free, no API key) — wrapped as a tool in setup().
+# DuckDuckGo web search (free, no API key) — wrapped as a tool in build_agent().
 # Note: the canonical langchain_community.DuckDuckGoSearchRun lives in the
 # deprecated, sunsetting langchain-community package, so we wrap `ddgs` (its
 # maintained successor) directly instead.

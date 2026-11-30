@@ -21,9 +21,10 @@ def _telegram_seen(claims, update_id: int, role: str) -> bool:
     Correctness against duplicates does not rest here. This read and the write
     in `_telegram_record` are two round trips, so two webhook containers can
     interleave and lose one id. The guarantee is the "run" gate in
-    `process_message`, where calls are serialised by the class's single
-    container and read-then-write cannot interleave with another copy of
-    itself. This gate only saves a spawn.
+    `telegram_turn` (interfaces/telegram/turn.py), where turns run one at a
+    time (Modal's single Sudarshana container, or the server runtime's one
+    worker thread) and read-then-write cannot interleave with another copy
+    of itself. This gate only saves a spawn.
     """
     try:
         return is_seen(claims, f"seen:{role}", update_id)

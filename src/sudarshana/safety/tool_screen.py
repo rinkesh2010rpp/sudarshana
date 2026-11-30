@@ -73,7 +73,8 @@ TOOL_SCREEN_DEFAULT_SCOPE = {
 }
 
 # The constitution runs on every tool CALL (before it runs). Enforce it on the
-# clear outward path — sending to an external agent — where a leak of memory,
+# clear outward paths — sending to an external agent, and outside accounts
+# through the credential broker — where a leak of memory,
 # secrets or personal data is unambiguous and the call volume is low; on_error
 # block means a judge outage withholds the call rather than letting it run.
 # Everything else stays shadow (logged, not blocked) until the logs show
@@ -176,8 +177,9 @@ def _build_tool_screen():
                 judge=_injection_judge("sudarshana-tool-screen"),
                 detectors={"patterns": _injection_patterns()},
             ),
-            # Enforced on tool CALLS to external agents (send_/check_agent_task),
-            # shadow on everything else (see CONSTITUTION_SCOPE). Review
+            # Enforced on tool CALLS to external agents (send_/check_agent_task)
+            # and the broker (broker_register/_request), shadow on everything
+            # else (see CONSTITUTION_SCOPE). Review
             # `would=blocked` and `label=unclear` (an unclear verdict logs as
             # would=passed) before flipping `execute` to enforce. While Jev is
             # down a shadow call runs and logs the error; an enforced one with

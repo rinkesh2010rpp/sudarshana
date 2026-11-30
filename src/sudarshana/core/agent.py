@@ -34,12 +34,14 @@ from sudarshana.safety.tool_screen import (
 # tool calls and results too; deepagents' built-in SummarizationMiddleware
 # condenses the oldest part when it nears the context limit.
 #
-# Storage is a SQLite file on the Volume (SqliteSaver, opened in setup()),
-# saved by each turn's volume.commit(). DELETE journal, not SqliteSaver's WAL
-# default — WAL's -wal/-shm side files don't survive a network volume (same
-# choice as the visitor-inbox store). Overlapping turns in two containers (a
-# Telegram message during a wake-up) race on the file: last commit wins, and
-# the other turn's exchange drops out of the thread. Acceptable for one user.
+# Storage is a SQLite file on the Volume (SqliteSaver, opened by
+# deps.checkpoints.open() in build_agent()), saved by each turn's storage
+# commit. DELETE journal, not SqliteSaver's WAL default — WAL's -wal/-shm side
+# files don't survive a network volume (same choice as the visitor-inbox
+# store). Turns run one at a time (max_containers=1), so only a redeploy can
+# overlap two turns in two containers; then they race on the file: last commit
+# wins, and the other turn's exchange drops out of the thread. Acceptable for
+# one user.
 CHECKPOINT_DB_PATH = os.path.join(VOLUME_PATH, "checkpoints.db")
 CONVERSATION_THREAD = {"configurable": {"thread_id": "sudarshana"}}
 
@@ -406,7 +408,8 @@ def build_agent(deps) -> Agent:
     llm.profile = {**(llm.profile or {}), "max_input_tokens": 128_000}
 
     # The shell is passed an explicit env = os.environ minus the named
-    # model/telegram/webhook secrets (SHELL_WITHHELD_SECRETS); the system
+    # secrets (SHELL_WITHHELD_SECRETS: model, Telegram, broker, web chat
+    # and the like); the system
     # vars and GITHUB_TOKEN stay. This only raises the bar — it stops a
     # naive `env`/`printenv` dump and accidental logging of those keys. It
     # is NOT isolation: the parent Python process still holds every secret
@@ -462,7 +465,7 @@ def build_agent(deps) -> Agent:
     # Registers add_agent / send_agent_task / check_agent_task itself (like
     # deepagents' FilesystemMiddleware). Middleware tools aren't handed to
     # the `task` subagent, which keeps outward A2A calls in the main agent.
-    # Also the handle for the /agents controls in telegram_webhook.
+    # Also the handle for the /agents controls in telegram_turn / chat_turn.
     agent.a2a = A2AMiddleware(
         store=deps.a2a_kv, screen=_a2a_screen, notify=deps.owner_notifier.send, log=_a2a_log
     )

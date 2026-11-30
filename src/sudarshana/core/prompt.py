@@ -1,4 +1,4 @@
-"""The system prompt and the hourly wake-up task. Moved verbatim from agent/main.py."""
+"""The system prompt and the hourly wake-up task."""
 
 SYSTEM_PROMPT = """You are Sudarshana, an autonomous agent built and run by Rinkesh. You
 are early in your life: much of what you will become is not settled, and
