@@ -70,7 +70,7 @@ AGENTS_HELP = (
 
 
 def _agents_command(a2a, text: str) -> str:
-    """Rinkesh's /agents controls, run by telegram_turn and chat_turn without
+    """The owner's /agents controls, run by telegram_turn and chat_turn without
     involving the model."""
     args = text.split()[1:]
     if not args:

@@ -1,7 +1,7 @@
 """The roadmap: initiatives and their tasks, owned by code."""
 import os
 
-from sudarshana.core.config import VOLUME_PATH
+from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 from sudarshana.memory.asks import _utcnow
 
 # --- roadmap: initiatives and their tasks, owned by code ----------------------
@@ -13,7 +13,7 @@ from sudarshana.memory.asks import _utcnow
 #           -> tasks (title, done_when, status, handoff, deliverables)
 # The prose stays in each initiative's doc, /data/actions/<id>.md, which the
 # record links to. The same records feed the per-turn "Roadmap" note (what to
-# work on) and /api/control/roadmap (what Rinkesh sees), so the two can't
+# work on) and /api/control/roadmap (what the owner sees), so the two can't
 # drift. Turns run one at a time in one container, so a plain file is safe,
 # as with asks.json.
 ROADMAP_PATH = os.path.join(VOLUME_PATH, "memory", "roadmap.json")
@@ -448,7 +448,7 @@ def _roadmap_context_unsafe(now=None) -> str:
         )
     open_ = [i for i in _rm_sorted(items) if i["status"] in INITIATIVE_OPEN]
     if not open_:
-        return "Roadmap: no open initiatives. Propose one (create_initiative) and put it to Rinkesh."
+        return f"Roadmap: no open initiatives. Propose one (create_initiative) and put it to {OWNER_NAME}."
     lines = ["Roadmap (from the roadmap store; roadmap_view for detail):"]
     focus = _roadmap_focus(items)
     if focus:
@@ -477,7 +477,7 @@ def _roadmap_context_unsafe(now=None) -> str:
         elif it["status"] == "blocked":
             line += f" — blocked: {it.get('blocked_reason') or '?'}"
         elif it["status"] == "proposed":
-            line += " — proposed, not yet approved by Rinkesh: light research only"
+            line += f" — proposed, not yet approved by {OWNER_NAME}: light research only"
         lines.append(line)
     if not focus:
         lines.append("No active initiative to work on: every open one is waiting, blocked or proposed.")

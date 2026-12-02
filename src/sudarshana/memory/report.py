@@ -1,9 +1,10 @@
 """The per-turn report and its roadmap progress."""
+from sudarshana.core.config import OWNER_NAME
 from sudarshana.memory.roadmap import INITIATIVE_OPEN, TASK_OPEN, _rm_find, _rm_sorted, _rm_task, _roadmap_load
 from sudarshana.memory.status import _status_ts
 
 # --- report: what I'm doing, why, and where things stand ----------------------
-# Rinkesh reads this on /control to see what the agent is doing, why, and how
+# The owner reads this on /control to see what the agent is doing, why, and how
 # far along the work is ("does it need me" is asks.json). state.md was meant to
 # answer that but is prose the agent rewrites when it remembers; it sat 12
 # hours stale on 11-17. So the agent reports through a tool at the end of every
@@ -33,7 +34,7 @@ def _report_save(deps, turn_key: str, doing: str, why: str, worked_on=None, next
     if not doing:
         return {"ok": False, "error": "doing= is required: one sentence on what this turn did or is doing"}
     if not why:
-        return {"ok": False, "error": "why= is required: the reason, in terms of what Rinkesh asked for"}
+        return {"ok": False, "error": f"why= is required: the reason, in terms of what {OWNER_NAME} asked for"}
     if isinstance(worked_on, str):
         worked_on = [worked_on]
     refs = []

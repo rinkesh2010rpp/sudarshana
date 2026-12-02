@@ -1,12 +1,12 @@
-"""The ask list: what the agent needs from Rinkesh."""
+"""The ask list: what the agent needs from its owner."""
 import os
 
-from sudarshana.core.config import VOLUME_PATH
+from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 
-# --- asks: what the agent needs from Rinkesh ----------------------------------
+# --- asks: what the agent needs from the owner -------------------------------
 # Code owns this list so it can't go stale the way hand-kept lists did (PR #64
 # sat in state.md's "his:" line, and PR #61 in asks.json, for days after each
-# merged). ask_rinkesh sends one message to his chat and records the ask;
+# merged). ask_owner sends one message to the owner's channel and records the ask;
 # resolve_ask closes it; an ask nobody re-confirms lapses by itself.
 #
 # Stored in /data/memory/asks.json, the file /control's overview already
@@ -15,8 +15,8 @@ from sudarshana.core.config import VOLUME_PATH
 # Turns run one at a time in one container, so a plain file is safe here.
 ASKS_PATH = os.path.join(VOLUME_PATH, "memory", "asks.json")
 ASKS_WHAT = (
-    "What Sudarshana needs from Rinkesh, served by /api/control/overview. "
-    "Written only by the ask_rinkesh / resolve_ask tools — do not edit by hand."
+    f"What Sudarshana needs from {OWNER_NAME}, served by /api/control/overview. "
+    "Written only by the ask_owner / resolve_ask tools — do not edit by hand."
 )
 ASK_DEFAULT_DAYS = 3
 ASK_MAX_DAYS = 14
@@ -92,7 +92,7 @@ def _asks_save(deps, asks: list) -> None:
     """Write atomically, so a crash mid-write can't leave /control a torn file,
     then commit the Volume at once. Waiting for the turn-end commit loses the
     record if the turn dies after the Telegram message went out (timeout,
-    crash): he has the ask, the panel never shows it, and the next turn asks
+    crash): the owner has the ask, the panel never shows it, and the next turn asks
     again. Same reason _inbox_set_status commits mid-turn."""
     import json
 
@@ -145,8 +145,8 @@ def _asks_expire(asks: list, now) -> list:
 
 def _ask_create(deps, question: str, why: str, options: str = "", expires_days: int = ASK_DEFAULT_DAYS,
                 now=None) -> dict:
-    """Record a new ask and send it to Rinkesh. Nothing is stored unless the
-    message actually went out, so the list never shows an ask he never saw."""
+    """Record a new ask and send it to the owner. Nothing is stored unless the
+    message actually went out, so the list never shows an ask they never saw."""
     import secrets
     from datetime import timedelta
 
@@ -154,7 +154,7 @@ def _ask_create(deps, question: str, why: str, options: str = "", expires_days: 
     if not question:
         return {"ok": False, "error": "question is empty"}
     if not why:
-        return {"ok": False, "error": "say why you need this from him (why=...)"}
+        return {"ok": False, "error": "say why you need this from them (why=...)"}
     try:
         days = int(expires_days)
     except (TypeError, ValueError):
@@ -244,7 +244,7 @@ def _asks_context(deps, now=None) -> str:
         return _asks_context_unsafe(deps, now)
     except Exception as e:  # noqa: BLE001
         print(f"[asks] context unavailable: {e!r}")
-        return "(Open asks to Rinkesh: the list could not be read this turn.)"
+        return f"(Open asks to {OWNER_NAME}: the list could not be read this turn.)"
 
 
 def _asks_context_unsafe(deps, now=None) -> str:
@@ -260,16 +260,16 @@ def _asks_context_unsafe(deps, now=None) -> str:
     lines = []
     if open_:
         lines.append(
-            f"Open asks to Rinkesh ({len(open_)}/{ASK_MAX_OPEN}). He has each one on "
-            "Telegram already; don't repeat them in your messages. This is the whole "
-            "list of what you need from him."
+            f"Open asks to {OWNER_NAME} ({len(open_)}/{ASK_MAX_OPEN}). They already have each "
+            "one as a message; don't repeat them in your messages. This is the whole "
+            "list of what you need from them."
         )
         for a in open_:
             age = _age(now - _parse_ts(a["asked_at"]))
             left = _age(_parse_ts(a["expires"]) - now)
             lines.append(f"  [{a['id']}] asked {age} ago, lapses in {left}: {a['ask']}")
         lines.append(
-            "If his message answers one, or the need has gone away, close it: "
+            "If their message answers one, or the need has gone away, close it: "
             "resolve_ask(ask_id, outcome, status='answered'|'dropped')."
         )
     if lapsed:
@@ -278,7 +278,7 @@ def _asks_context_unsafe(deps, now=None) -> str:
             lines.append(f"  [{a['id']}] {a['ask']}")
             a["expiry_reported"] = True
         lines.append(
-            "If one is still truly blocking, ask_rinkesh again and say what changed; "
+            "If one is still truly blocking, ask_owner again and say what changed; "
             "otherwise let it go."
         )
         _asks_save(deps, asks)  # the expiry and its reported-once mark

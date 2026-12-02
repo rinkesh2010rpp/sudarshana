@@ -37,7 +37,7 @@ def broker_register(recipe: dict, replace: bool = False) -> str:
               "secret": "dotted.path.to.the.key.in.the.response",
               "attach": {"header": "Authorization", "scheme": "Bearer"}}
     Build it from the service's own docs. Returns the site's response with keys
-    removed (it may hold a claim link for Rinkesh). If a later request gets a
+    removed (it may hold a claim link for the owner). If a later request gets a
     401, call this again with a corrected secret path or header; replace=True
     signs up fresh and may create a second account."""
     import json

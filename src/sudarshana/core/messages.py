@@ -1,4 +1,6 @@
 """Reading the agent's messages: text, final reply, trace blurb, clock."""
+from sudarshana.core.config import OWNER_TIMEZONE
+
 
 def _content_text(m) -> str:
     """A message's text. Content is a list of blocks, not a string, once an
@@ -60,11 +62,11 @@ def _format_blurb(messages: list) -> str:
 
 
 def _timestamp() -> str:
-    """Current time in Rinkesh's timezone (assumed Pacific, per Modal's
-    dashboard). The model has no clock of its own, so without this every
+    """Current time in the owner's timezone (OWNER_TIMEZONE in
+    core/config.py, UTC if unset). The model has no clock of its own, so without this every
     invocation is timeless."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    now = datetime.now(ZoneInfo(OWNER_TIMEZONE))
     return now.strftime("%A, %Y-%m-%d %H:%M %Z")

@@ -494,7 +494,7 @@ def create_control_app(deps):
     # done. Answering them in the front end would mean parsing my own notes,
     # which is a fake answer. So it is assembled here, from real sources:
     #   health      -> the status Dict (turn:* records + `current`)
-    #   asks        -> memory/asks.json, open asks, written by ask_rinkesh / resolve_ask
+    #   asks        -> memory/asks.json, open asks, written by ask_owner / resolve_ask
     #   recent_work -> the `## ` headings of the last two daily logs
     ASKS_FILE = ASKS_PATH  # written by the ask tools; one home for the path
     # The operator reads the panel in Pacific time; "today" must mean his day.

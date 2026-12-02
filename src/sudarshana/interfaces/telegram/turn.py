@@ -28,7 +28,7 @@ def telegram_turn(agent, deps, text: str, update_id: int | None = None) -> None:
         # Telegram, so raising here would discard the message silently.
         _telegram_record(deps.claims_kv, update_id, "run")
 
-    # Rinkesh's external-agent controls run here, never through the model.
+    # The owner's external-agent controls run here, never through the model.
     if text.strip().lower().split()[:1] == ["/agents"]:
         TelegramNotifier().send(_agents_command(agent.a2a, text))
         return

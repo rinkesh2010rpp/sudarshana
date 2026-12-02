@@ -1,4 +1,4 @@
-"""Sending a message to Rinkesh's Telegram chat."""
+"""Sending a message to the owner's Telegram chat."""
 import os
 
 def _send_telegram(text: str) -> None:
