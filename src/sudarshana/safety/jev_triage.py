@@ -1,6 +1,8 @@
 """Jev first-pass triage of visitor inbox items."""
 import os
 
+from sudarshana.core.config import PROJECT_URL
+
 # --- Jev first-pass inbox triager (via OpenRouter) ---------------------------
 # Jev is a decision model, not a chat model: send `state` + named `questions`,
 # get typed answers with calibrated probabilities, via OpenRouter's decisions
@@ -90,7 +92,7 @@ def _jev_choice(text: str, *, instructions: str, criteria: dict, timeout: float,
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/rinkesh2010rpp/sudarshana",
+            "HTTP-Referer": PROJECT_URL,
             "X-Title": title,
         },
         method="POST",

@@ -29,6 +29,20 @@ def test_marking_twice_keeps_one_copy_at_the_end():
 
 def test_prompt_names_the_owner_channel_twice():
     assert prompt.SYSTEM_PROMPT.count("{owner_channel}") == 2
-    rendered = prompt.SYSTEM_PROMPT.replace("{owner_channel}", "Telegram")
-    assert "He gets it on Telegram as" in rendered
-    assert "a Telegram webhook (this chat, private to Rinkesh)" in rendered
+    rendered = prompt.render_system_prompt("Telegram")
+    assert "They get it on Telegram as" in rendered
+    assert f"a Telegram webhook (this chat, private to {prompt.OWNER_NAME})" in rendered
+
+
+def test_rendered_prompt_has_no_placeholders_left():
+    rendered = prompt.render_system_prompt("Telegram")
+    for name in ("owner_channel", "owner", "source_repo", "site_repo", "site_repo_name"):
+        assert "{" + name + "}" not in rendered
+    assert f"github.com/{prompt.SOURCE_REPO} — your own source" in rendered
+
+
+def test_tool_constitution_names_the_owner():
+    from sudarshana.safety import tool_screen
+
+    assert "{OWNER_NAME}" not in tool_screen.TOOL_CONSTITUTION
+    assert f"personal details about {tool_screen.OWNER_NAME}." in tool_screen.TOOL_CONSTITUTION

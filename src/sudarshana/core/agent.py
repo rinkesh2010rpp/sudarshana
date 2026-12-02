@@ -3,9 +3,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from sudarshana.core.config import VOLUME_PATH
+from sudarshana.core.config import OWNER_NAME, PROJECT_URL, VOLUME_PATH
 from sudarshana.core.messages import _final_message, _format_blurb, _timestamp
-from sudarshana.core.prompt import SYSTEM_PROMPT
+from sudarshana.core.prompt import render_system_prompt
 from sudarshana.core.tracing import _build_call_logger, _build_timing_handler
 from sudarshana.integrations.a2a import _a2a_log, _a2a_screen
 from sudarshana.integrations.broker import broker_register, broker_request
@@ -216,14 +216,21 @@ def build_agent(deps) -> Agent:
 
     inbox_tools = [inbox_review, inbox_set_status]
 
+    def _owner_doc(fn):
+        """Fill {owner} / {owner_channel} in a tool's docstring (the model
+        reads it as the tool's description), from config and this deps."""
+        fn.__doc__ = fn.__doc__.replace("{owner_channel}", deps.owner_notifier.channel).replace("{owner}", OWNER_NAME)
+        return fn
+
     @tool
-    def ask_rinkesh(question: str, why: str, options: str = "", expires_days: int = ASK_DEFAULT_DAYS) -> str:
-        """Ask Rinkesh for something only he can give — a decision, an
-        approval, a merge, an action on his side. Sends him one Telegram
+    @_owner_doc
+    def ask_owner(question: str, why: str, options: str = "", expires_days: int = ASK_DEFAULT_DAYS) -> str:
+        """Ask {owner} for something only they can give — a decision, an
+        approval, a merge, an action on their side. Sends them one {owner_channel}
         message right away and tracks it as an open ask until you close it
         with resolve_ask or it lapses (expires_days, default 3, max 14).
         One question per ask, short enough to answer from a phone. why= is
-        the one-line reason it's blocked on him; options= lists the choices
+        the one-line reason it's blocked on them; options= lists the choices
         if there are any (put your recommendation first). At most 3 asks
         can be open at once. Returns the ask id, or why it wasn't sent."""
         res = _ask_create(deps, question, why, options=options, expires_days=expires_days)
@@ -232,41 +239,43 @@ def build_agent(deps) -> Agent:
         return f"not sent: {res['error']}"
 
     @tool
+    @_owner_doc
     def resolve_ask(ask_id: str, outcome: str, status: str = "answered") -> str:
-        """Close an open ask to Rinkesh. status='answered' when he answered
+        """Close an open ask to {owner}. status='answered' when they answered
         it; status='dropped' when you no longer need it (it got done
         another way, the work moved on, it was wrong to ask). outcome= is
-        one line: what he said, or why it's no longer needed."""
+        one line: what they said, or why it's no longer needed."""
         res = _ask_resolve(deps, ask_id, outcome, status=status)
         if res.get("ok"):
             return f"closed: [{res['id']}] {res['status']}"
         return f"failed: {res['error']}"
 
     @tool
+    @_owner_doc
     def report_status(doing: str, why: str, worked_on: list[str] | None = None,
                       next_step: str = "") -> str:
-        """Tell Rinkesh where things stand. He reads this on /control at
+        """Tell {owner} where things stand. They read this on /control at
         any time to see what you are doing and why. Call it ONCE, as the
-        last thing in EVERY turn — hourly or his message — after the work
+        last thing in EVERY turn — hourly or their message — after the work
         and the log line. Each call replaces the last report.
         doing= one plain sentence: what this turn did, or what is under
-        way. why= the reason in terms of what Rinkesh asked for (quote his
+        way. why= the reason in terms of what {owner} asked for (quote their
         words when you can), not your internal bookkeeping. worked_on=
         the roadmap items this turn worked on, each "initiative" or
         "initiative/task" (e.g. ["gate-axe/t2", "post-meta"]); [] for a
         turn that wasn't roadmap work (blog, inbox, a chat). Ids are
         checked against the roadmap; progress (status, done_when, tasks
         done/left) is filled in from it, so don't restate it. next_step=
-        what the next turn will do, or "waiting on Rinkesh" when it is
+        what the next turn will do, or "waiting on {owner}" when it is
         blocked on an open ask. Plain words; no file paths or commit
-        hashes unless he needs them to act."""
+        hashes unless they need them to act."""
         res = _report_save(deps, agent.turn_key, doing, why,
                            worked_on=worked_on, next_step=next_step)
         if res.get("ok"):
             return f"reported at {res['report']['reported_at']}"
         return f"not reported: {res['error']}"
 
-    ask_tools = [ask_rinkesh, resolve_ask, report_status]
+    ask_tools = [ask_owner, resolve_ask, report_status]
 
     # The roadmap: initiatives and their tasks. These tools are the only
     # writers of /data/memory/roadmap.json; the prose lives in each
@@ -284,14 +293,15 @@ def build_agent(deps) -> Agent:
         return _roadmap_view(initiative_id)
 
     @tool
+    @_owner_doc
     def create_initiative(id: str, title: str, objective: str, done_when: str,
                           asked_by: str = "", status: str = "proposed", priority: int = 0,
                           links: list[str] | None = None) -> str:
         """Add an initiative to the roadmap. id= short lower-kebab-case
         (e.g. "gate-axe"). objective= the outcome in one or two
         sentences; done_when= the finish line, checkable. asked_by=
-        Rinkesh's words if he asked for it. status= 'proposed' (default)
-        or 'active' — an initiative of your own stays proposed until he
+        {owner}'s words if they asked for it. status= 'proposed' (default)
+        or 'active' — an initiative of your own stays proposed until they
         says yes. priority= lower runs first (0 default). links= extra
         /data paths or URLs. Creates the doc /data/actions/<id>.md if it
         doesn't exist; write your notes there. Add its tasks with add_task."""
@@ -383,7 +393,7 @@ def build_agent(deps) -> Agent:
             # OpenRouter attribution (HTTP-Referer / X-Title). The
             # defaults are LangChain's, so usage showed as "langchain".
             # Same referer as the Jev calls.
-            app_url="https://github.com/rinkesh2010rpp/sudarshana",
+            app_url=PROJECT_URL,
             app_title="sudarshana",
             # No provider pinning: pinning Fireworks cost ~$30/mo. If a
             # cheap host mangles tool calls, add a provider "ignore" /
@@ -392,10 +402,9 @@ def build_agent(deps) -> Agent:
     else:
         llm = ChatOpenAI(
             model=os.environ.get("LLM_MODEL", "qwen"),
-            base_url=os.environ.get(
-                "LLM_BASE_URL",
-                "https://rinkesh2010rpp--llm-inference-vllmserver-serve.modal.run/v1",
-            ),
+            # No default: the old self-hosted endpoint belonged to one
+            # Modal workspace. Set it in .env when USE_OPENROUTER is off.
+            base_url=os.environ["LLM_BASE_URL"],
             api_key=os.environ.get("LLM_API_KEY", "dummy"),
             max_tokens=32768,
             timeout=600,
@@ -489,7 +498,7 @@ def build_agent(deps) -> Agent:
 
     agent.graph = create_deep_agent(
         model=llm,
-        system_prompt=SYSTEM_PROMPT.replace("{owner_channel}", deps.owner_notifier.channel),
+        system_prompt=render_system_prompt(deps.owner_notifier.channel),
         middleware=main_middleware,
         subagents=[{**GENERAL_PURPOSE_SUBAGENT, "middleware": subagent_middleware}],
         tools=search_tools,
@@ -523,7 +532,7 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
             *([] if not (_icc := _inbox_intake_context()) else [
                 {"role": "system", "content": f"Visitor inbox intake:\n{_icc}"}
             ]),
-            # Open asks to Rinkesh, every turn; adds nothing when none.
+            # Open asks to the owner, every turn; adds nothing when none.
             *([] if not (_acx := _asks_context(agent.deps)) else [
                 {"role": "system", "content": _acx}
             ]),

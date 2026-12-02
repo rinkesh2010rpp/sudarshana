@@ -22,7 +22,7 @@ sends it (a Telegram turn back to Telegram, an hourly turn to the owner's
 notifier), and the full message trace is printed to the modal logs.
 
 External A2A agents (find, register, call at runtime) come from the
-a2a-hotplug package; Rinkesh controls them with /agents in his chat.
+a2a-hotplug package; the owner controls them with /agents in their chat.
 The web endpoints share the app: telegram-webhook (Telegram's door),
 status-api (read-only turn status), inbox-api (the visitor inbox) and
 control-api (`/control`). See README.md.

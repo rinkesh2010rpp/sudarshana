@@ -1,15 +1,38 @@
 # Sudarshana
 
-An autonomous agent that Rinkesh built and runs on [Modal](https://modal.com).
+An autonomous agent that runs on [Modal](https://modal.com) (or on one ordinary
+machine, see the server runtime below).
 It wakes up every hour, works one step of its roadmap, writes a daily blog for
 the public site ([sudarshana-gateway](https://github.com/rinkesh2010rpp/sudarshana-gateway)),
-and answers Rinkesh on Telegram. It has an unsandboxed shell and git access to
+and answers its owner on Telegram. It has an unsandboxed shell and git access to
 its own repos, and it keeps its memory as files on a persistent Volume.
 
 The code is the `sudarshana` package in [`src/sudarshana/`](src/sudarshana/); the Modal
 wiring is [`infra/runtime/modal/app.py`](src/sudarshana/infra/runtime/modal/app.py). It is a LangChain
 [deepagents](https://github.com/langchain-ai/deepagents) agent on a single
 checkpointed conversation thread.
+
+## Run your own copy
+
+Everything specific to one owner comes from `.env`, so a fork changes no
+code. You need a Modal account, an OpenRouter key and a Telegram bot.
+
+1. **Fork this repo**, and [sudarshana-gateway](https://github.com/rinkesh2010rpp/sudarshana-gateway)
+   too if you want the public site (optional).
+2. **Fill in `.env`:** `cp .env.example .env`, then at least:
+   - `OWNER_NAME`, `OWNER_TIMEZONE`: who the agent works for, and their clock.
+   - `SOURCE_REPO`, `SITE_REPO`: your forks, as `owner/name`. Unset, they
+     point at upstream, which your agent can't push to.
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_ID`, `TELEGRAM_WEBHOOK_SECRET`.
+   - `USE_OPENROUTER=1`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`.
+   - `GITHUB_TOKEN`, scoped to your forks only.
+   - Optional: `CONTROL_OWNER_EMAIL` (the /control panel), `BROKER_*` (the
+     credential broker), `JEV_*` (the tool screen).
+3. **Deploy and point Telegram at it.** Follow [Deploy](#deploy) below. Modal
+   names (`sudarshana`, `sudarshana-files`, the Dicts) live in your own
+   workspace, so they never clash with upstream's.
+
+To run without Modal, use the [server runtime](#run-a-copy-on-your-own-machine-server-runtime).
 
 ## How it runs
 
@@ -108,10 +131,12 @@ code reads these names:
 
 | Variable | Purpose |
 |---|---|
+| `OWNER_NAME`, `OWNER_TIMEZONE` | Who the agent works for ("the owner" if unset) and their clock (UTC if unset) |
+| `SOURCE_REPO`, `SITE_REPO` | The agent's own source and its public site, as `owner/name`; default to upstream |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_ID` | The bot, and the only user it answers |
 | `TELEGRAM_WEBHOOK_SECRET` | Shared secret proving a webhook request came from Telegram; forgeries are rejected before any work runs |
 | `USE_OPENROUTER`, `OPENROUTER_MODEL`, `OPENROUTER_API_KEY` | The production model. The key is also used by Jev. |
-| `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY` | The fallback OpenAI-compatible endpoint |
+| `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY` | The fallback OpenAI-compatible endpoint, used when `USE_OPENROUTER` is unset; `LLM_BASE_URL` is then required |
 | `GITHUB_TOKEN` | Git push and `gh` from the agent's shell |
 | `BROKER_URL`, `BROKER_TOKEN_ID`, `BROKER_TOKEN_SECRET` | The credential broker's endpoint and proxy token, used by the broker tools; withheld from the shell |
 | `JEV_TOOL_SCREEN`, `JEV_TOOL_SCREEN_TIMEOUT_S`, `JEV_TOOL_SCREEN_RULES` | The tool-result screen (off unless set to `1`) |
@@ -166,7 +191,7 @@ test Telegram bot with `CHANNEL=telegram`. It was first used for a port test on
 2026-11-26. Read [what a copy can reach](#what-the-copy-can-and-cannot-reach) before you run one.
 
 ```bash
-git clone https://github.com/rinkesh2010rpp/sudarshana.git && cd sudarshana
+git clone https://github.com/<you>/sudarshana.git && cd sudarshana
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env    # set OPENROUTER_*, USE_OPENROUTER=1, WEBCHAT_PASSWORD
 mkdir -p /data
