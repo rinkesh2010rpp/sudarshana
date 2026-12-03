@@ -1,5 +1,6 @@
 """Building the agent and running one turn."""
 import os
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,12 +35,11 @@ from sudarshana.safety.tool_screen import (
 # tool calls and results too; deepagents' built-in SummarizationMiddleware
 # condenses the oldest part when it nears the context limit.
 #
-# Storage is a SQLite file on the Volume (SqliteSaver, opened by
-# deps.checkpoints.open() in build_agent()), saved by each turn's storage
-# commit. DELETE journal, not SqliteSaver's WAL default — WAL's -wal/-shm side
-# files don't survive a network volume (same choice as the visitor-inbox
-# store). Turns run one at a time (max_containers=1), so only a redeploy can
-# overlap two turns in two containers; then they race on the file: last commit
+# Storage is a SQLite file (SqliteSaver, opened by deps.checkpoints.open()
+# in build_agent()). On Modal the live copy is on the container's disk;
+# run_turn saves it back to the Volume after a good turn and rolls it back
+# after a crash (infra/storage/sqlite/checkpoints.py says why). Turns run
+# one at a time (max_containers=1), so only a redeploy can overlap two turns in two containers; then they race on the file: last commit
 # wins, and the other turn's exchange drops out of the thread. Acceptable for
 # one user.
 CHECKPOINT_DB_PATH = os.path.join(VOLUME_PATH, "checkpoints.db")
@@ -55,6 +55,9 @@ RECURSION_LIMIT = 300
 # Returned by _invoke() when a turn hit the step cap instead of finishing, so
 # callers can close the turn with an honest outcome rather than "done".
 STEP_LIMIT = "step-limit"
+# Returned when the turn raised (a model error, a broken checkpoint file...)
+# or its thread could not be saved. The reply says what broke.
+CRASHED = "crashed"
 
 
 class Agent:
@@ -74,7 +77,7 @@ class Agent:
 @dataclass
 class TurnResult:
     reply: str
-    outcome: str  # "done" or STEP_LIMIT
+    outcome: str  # "done", STEP_LIMIT or CRASHED
 
 
 def build_agent(deps) -> Agent:
@@ -543,6 +546,7 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
     }
     # The step cap catches a looping run; the timeout is the real backstop.
     cfg = {"callbacks": [_build_timing_handler(), _build_call_logger(trigger)], "recursion_limit": RECURSION_LIMIT, **CONVERSATION_THREAD}
+    checkpoints = agent.deps.checkpoints
     try:
         # Checkpoint once at turn end, not per step (~77 snapshots/turn);
         # we never resume mid-turn.
@@ -553,10 +557,29 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
         # A distinct outcome, not "done": this turn did not finish, and
         # closing it as "done" hid exactly the failure the panel exists to
         # show. The callers record it as the `step-limit` outcome.
+        # The work so far is real, so its thread is kept.
+        _save_thread(checkpoints)
         return TurnResult(
             reply=f"[hit the {RECURSION_LIMIT}-step safety limit this cycle without finishing — "
             "stopping. Likely looping or over-scoped. No trace for this run.]",
             outcome=STEP_LIMIT,
+        )
+    except Exception as e:  # noqa: BLE001 — any crash becomes a report, not silence
+        # A crash used to raise past the caller: no reply, no storage commit,
+        # and nobody told. On 2026-11-30 an OpenRouter 402 did that, the
+        # checkpoint file was left half-written, and turns failed silently
+        # for two days. Now the thread rolls back to the last good save and
+        # the reply says what broke, so the caller sends it like any other.
+        traceback.print_exc()
+        try:
+            checkpoints.discard()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        return TurnResult(
+            reply=f"[turn crashed: {type(e).__name__}: {str(e)[:300]} — "
+            "the conversation thread is as it was before this turn; files it "
+            "wrote are kept. Traceback in the logs.]",
+            outcome=CRASHED,
         )
     finally:
         # Rebuild index.md / lint.md if the turn changed any knowledge
@@ -571,4 +594,22 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
         default=0,
     )
     print(_format_blurb(msgs[start:]))
-    return TurnResult(reply=_final_message(msgs), outcome="done")
+    reply = _final_message(msgs)
+    if not _save_thread(checkpoints):
+        return TurnResult(
+            reply=reply + "\n\n[the conversation thread could not be saved this turn — "
+            "the next turn starts from the one before. Traceback in the logs.]",
+            outcome=CRASHED,
+        )
+    return TurnResult(reply=reply, outcome="done")
+
+
+def _save_thread(checkpoints) -> bool:
+    """Save the turn's thread before the caller's storage commit. False if
+    it failed; the last good save on the Volume is untouched either way."""
+    try:
+        checkpoints.save()
+        return True
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        return False

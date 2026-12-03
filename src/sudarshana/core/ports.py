@@ -41,6 +41,13 @@ class CheckpointStore(Protocol):
     def open(self) -> Any:
         """Return a ready LangGraph checkpointer."""
 
+    def save(self) -> None:
+        """Keep this turn's thread: called after a turn, before the storage
+        commit. Must never leave a half-written copy behind."""
+
+    def discard(self) -> None:
+        """Drop what a failed turn wrote; the thread stays as last saved."""
+
 
 class Notifier(Protocol):
     """A way to send the owner a message."""
