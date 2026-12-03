@@ -37,8 +37,8 @@ from sudarshana.safety.tool_screen import (
 #
 # Storage is a SQLite file (SqliteSaver, opened by deps.checkpoints.open()
 # in build_agent()). On Modal the live copy is on the container's disk;
-# run_turn saves it back to the Volume after a good turn and rolls it back
-# after a crash (infra/storage/sqlite/checkpoints.py says why). Turns run
+# run_turn saves it back to the Volume after every turn, crashed or not
+# (infra/storage/sqlite/checkpoints.py says why). Turns run
 # one at a time (max_containers=1), so only a redeploy can overlap two turns in two containers; then they race on the file: last commit
 # wins, and the other turn's exchange drops out of the thread. Acceptable for
 # one user.
@@ -568,17 +568,16 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
         # A crash used to raise past the caller: no reply, no storage commit,
         # and nobody told. On 2026-11-30 an OpenRouter 402 did that, the
         # checkpoint file was left half-written, and turns failed silently
-        # for two days. Now the thread rolls back to the last good save and
-        # the reply says what broke, so the caller sends it like any other.
+        # for two days. Now the thread is saved like any turn's (the work
+        # before the crash is real, and the next turn should see it), and the
+        # reply says what broke, so the caller sends it like any other.
         traceback.print_exc()
-        try:
-            checkpoints.discard()
-        except Exception:  # noqa: BLE001
-            traceback.print_exc()
+        saved = _save_thread(checkpoints)
         return TurnResult(
             reply=f"[turn crashed: {type(e).__name__}: {str(e)[:300]} — "
-            "the conversation thread is as it was before this turn; files it "
-            "wrote are kept. Traceback in the logs.]",
+            + ("what it did before the crash is kept in the thread"
+               if saved else "the thread could not be saved; the next turn starts from the one before")
+            + "; files it wrote are kept. Traceback in the logs.]",
             outcome=CRASHED,
         )
     finally:

@@ -2,8 +2,7 @@
 
 The live database is a copy on the container's own disk, never the file on
 the Volume. open() copies the Volume file in; save() trims old checkpoints
-and puts the file back with one rename; discard() throws away what a failed
-turn wrote.
+and puts the file back with one rename, after every turn, crashed or not.
 
 Why: on 2026-11-30 a turn crashed (OpenRouter 402) while SQLite was writing
 straight into the Volume file, and the Volume was committed mid-write. The
@@ -68,18 +67,6 @@ class SqliteCheckpoints:
         finally:
             dst.close()
         os.replace(tmp, self.path)
-
-    def discard(self) -> None:
-        """Roll the local copy back to the last saved file, dropping what a
-        failed turn wrote. The live connection stays open (the graph holds
-        it), so the old file is restored into it."""
-        conn = self._conn
-        if os.path.exists(self.path):
-            src = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
-            try:
-                src.backup(conn)
-            finally:
-                src.close()
 
 
 def _prune(conn, keep: int) -> None:

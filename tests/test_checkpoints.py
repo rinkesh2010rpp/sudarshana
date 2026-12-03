@@ -5,7 +5,7 @@ straight into the 35 GB checkpoint file on the Volume. The Volume committed
 it half-written, every later turn failed to open it, and nothing said so for
 two days. These tests pin the fix: the file on the Volume is only ever
 replaced whole, old checkpoints are trimmed so it stays small, a crashed
-turn rolls the thread back, and the crash comes back as a reply the caller
+turn's work is still saved, and the crash comes back as a reply the caller
 sends to the owner.
 """
 import os
@@ -83,18 +83,6 @@ def test_a_new_container_starts_from_the_saved_file(tmp_path):
     assert second.open().get_tuple(THREAD).checkpoint["id"] == kept
 
 
-def test_discard_drops_what_a_failed_turn_wrote(tmp_path):
-    (tmp_path / "volume").mkdir()
-    store = _store(tmp_path)
-    saver = store.open()
-    good = _put(saver)
-    store.save()
-    _put(saver, "half a turn")
-    store.discard()
-    assert saver.get_tuple(THREAD).checkpoint["id"] == good
-    assert _ids(store.path) == [good]
-
-
 # --- run_turn ---------------------------------------------------------------
 
 
@@ -107,9 +95,6 @@ class _FakeCheckpoints:
         self.calls.append("save")
         if self.fail_save:
             raise OSError("disk full")
-
-    def discard(self):
-        self.calls.append("discard")
 
 
 class _Graph:
@@ -152,7 +137,7 @@ def test_a_good_turn_saves_its_thread(monkeypatch):
     assert cps.calls == ["save"]
 
 
-def test_a_crash_rolls_back_and_says_what_broke(monkeypatch):
+def test_a_crash_still_saves_and_says_what_broke(monkeypatch):
     from sudarshana.core.agent import CRASHED
 
     class PaymentRequired(Exception):
@@ -162,7 +147,30 @@ def test_a_crash_rolls_back_and_says_what_broke(monkeypatch):
     result = _run(monkeypatch, _Graph(raises=PaymentRequired("requires more credits")), cps)
     assert result.outcome == CRASHED
     assert "PaymentRequired: requires more credits" in result.reply
-    assert cps.calls == ["discard"]
+    assert "kept in the thread" in result.reply
+    # The calls before the crash did real work; the next turn must see it.
+    assert cps.calls == ["save"]
+
+
+def test_a_crash_whose_save_also_fails_says_so(monkeypatch):
+    from sudarshana.core.agent import CRASHED
+
+    result = _run(monkeypatch, _Graph(raises=RuntimeError("boom")), _FakeCheckpoints(fail_save=True))
+    assert result.outcome == CRASHED
+    assert "RuntimeError: boom" in result.reply
+    assert "could not be saved" in result.reply
+
+
+def test_a_crashed_turns_checkpoint_survives_a_save(tmp_path):
+    """The real store: what a crashed turn wrote is what the Volume gets."""
+    (tmp_path / "volume").mkdir()
+    store = _store(tmp_path)
+    saver = store.open()
+    _put(saver)
+    store.save()
+    crashed = _put(saver, "calls 1-3 of a crashed turn")
+    store.save()
+    assert _ids(store.path)[-1] == crashed
 
 
 def test_a_failed_save_is_reported_not_raised(monkeypatch):
