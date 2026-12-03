@@ -7,12 +7,24 @@ two days. These tests pin the fix: the file on the Volume is only ever
 replaced whole, old checkpoints are trimmed so it stays small, a crashed
 turn's work is still saved, and the crash comes back as a reply the caller
 sends to the owner.
+
+The trim tests run a real LangGraph graph with deepagents' own messages
+channel (a DeltaChannel: new messages per checkpoint plus periodic full
+copies). A plain "keep the newest few" passes on plain checkpoints but
+silently empties that history, which is how the first version of this fix
+went wrong.
 """
 import os
 import sqlite3
+from typing import Annotated
 
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langgraph.channels.delta import DeltaChannel
 from langgraph.checkpoint.base import empty_checkpoint
+from langgraph.graph import END, START, StateGraph
+from typing_extensions import TypedDict
 
+from sudarshana.infra.storage.sqlite import checkpoints as cp_mod
 from sudarshana.infra.storage.sqlite.checkpoints import SqliteCheckpoints
 
 THREAD = {"configurable": {"thread_id": "sudarshana", "checkpoint_ns": ""}}
@@ -33,14 +45,50 @@ def _ids(path):
         con.close()
 
 
-def _store(tmp_path, keep=3):
-    return SqliteCheckpoints(
-        str(tmp_path / "volume" / "checkpoints.db"), local_path=str(tmp_path / "local.db"), keep=keep
-    )
+def _store(tmp_path, name="local.db"):
+    (tmp_path / "volume").mkdir(exist_ok=True)
+    return SqliteCheckpoints(str(tmp_path / "volume" / "checkpoints.db"), local_path=str(tmp_path / name))
+
+
+def _graph(saver, snapshot_frequency=3, pad=""):
+    """A one-node agent whose messages channel is deepagents' DeltaChannel."""
+    from deepagents.graph import _messages_delta_reducer
+
+    class State(TypedDict):
+        messages: Annotated[
+            list[AnyMessage], DeltaChannel(_messages_delta_reducer, snapshot_frequency=snapshot_frequency)
+        ]
+
+    def model(state):
+        return {"messages": [AIMessage(f"reply {len(state['messages'])}{pad}")]}
+
+    g = StateGraph(State)
+    g.add_node("model", model)
+    g.add_edge(START, "model")
+    g.add_edge("model", END)
+    return g.compile(checkpointer=saver)
+
+
+def _turn(graph, i):
+    graph.invoke({"messages": [HumanMessage(f"turn {i}")]}, config=THREAD, durability="exit")
+
+
+def _messages(graph):
+    return [m.content for m in graph.get_state(THREAD).values["messages"]]
+
+
+def _local_ids(store):
+    return [r[0] for r in store._conn.execute("select checkpoint_id from checkpoints")]
+
+
+def _head_is_a_note(store):
+    meta = store._conn.execute(
+        "select metadata from checkpoints order by checkpoint_id desc limit 1"
+    ).fetchone()[0]
+    return bool(cp_mod._counters(meta))
 
 
 def test_the_live_database_is_not_the_volume_file(tmp_path):
-    (tmp_path / "volume").mkdir()
     store = _store(tmp_path)
     saver = store.open()
     _put(saver)
@@ -51,30 +99,73 @@ def test_the_live_database_is_not_the_volume_file(tmp_path):
     assert not os.path.exists(store.path + ".tmp")
 
 
-def test_save_keeps_only_the_newest_checkpoints(tmp_path):
-    (tmp_path / "volume").mkdir()
-    store = _store(tmp_path, keep=3)
-    saver = store.open()
-    ids = [_put(saver) for _ in range(10)]
-    store.save()
-    assert _ids(store.path) == ids[-3:]
-    # The newest is still what a turn loads.
-    assert saver.get_tuple(THREAD).checkpoint["id"] == ids[-1]
+def test_trimming_keeps_the_whole_conversation(tmp_path):
+    store = _store(tmp_path)
+    graph = _graph(store.open())
+    for i in range(12):
+        _turn(graph, i)
+        store.save()
+    msgs = _messages(graph)
+    assert len(msgs) == 24
+    assert msgs[0] == "turn 0" and msgs[-2] == "turn 11"
+    # Old checkpoints went; only the chain back to the last full copy stays.
+    assert len(_ids(store.path)) < 12
+
+
+def test_a_new_container_rebuilds_the_conversation_from_the_trimmed_file(tmp_path):
+    store = _store(tmp_path)
+    graph = _graph(store.open())
+    for i in range(10):
+        _turn(graph, i)
+        store.save()
+    before = _messages(graph)
+
+    second = SqliteCheckpoints(store.path, local_path=str(tmp_path / "other.db"))
+    assert _messages(_graph(second.open())) == before
 
 
 def test_trimmed_space_is_given_back(tmp_path):
-    (tmp_path / "volume").mkdir()
-    store = _store(tmp_path, keep=1)
-    saver = store.open()
-    for _ in range(20):
-        _put(saver, "y" * 200_000)
+    store = _store(tmp_path)
+    graph = _graph(store.open(), snapshot_frequency=2, pad="y" * 50_000)
+    for i in range(20):
+        _turn(graph, i)
+        store.save()
+    # Untrimmed, the full copies alone would be about 20 x (20 x 50 KB) / 2,
+    # around 10 MB. Trimmed, about one full copy (~1 MB) remains.
+    assert os.path.getsize(store.path) < 3_000_000
+    assert len(_messages(graph)) == 40
+
+
+def test_a_wrong_trim_is_undone(tmp_path, monkeypatch):
+    """The safety net: if the chain walk ever keeps too little, LangGraph's
+    rebuild comes out different and the delete is rolled back."""
+    store = _store(tmp_path)
+    graph = _graph(store.open())
+    i = 0
+    while True:  # until the newest checkpoint is a note, not a full copy
+        _turn(graph, i)
+        i += 1
+        if i > 3 and _head_is_a_note(store):
+            break
+    before = _messages(graph)
+    rows_before = len(_local_ids(store))
+    monkeypatch.setattr(cp_mod, "_needed_chain", lambda rows: {rows[0][0]})  # the naive keep-latest
     store.save()
-    # 20 x 200 KB written, one kept: the file is about one checkpoint.
-    assert os.path.getsize(store.path) < 600_000
+    assert _messages(graph) == before
+    assert len(_ids(store.path)) == rows_before
+
+
+def test_a_thread_without_a_full_copy_yet_is_left_whole(tmp_path):
+    store = _store(tmp_path)
+    graph = _graph(store.open(), snapshot_frequency=1000)
+    for i in range(5):
+        _turn(graph, i)
+        store.save()
+    assert len(_ids(store.path)) == len(_local_ids(store)) >= 5
+    assert len(_messages(graph)) == 10
 
 
 def test_a_new_container_starts_from_the_saved_file(tmp_path):
-    (tmp_path / "volume").mkdir()
     first = _store(tmp_path)
     kept = _put(first.open())
     first.save()
