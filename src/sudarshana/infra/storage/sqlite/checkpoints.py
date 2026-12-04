@@ -24,7 +24,14 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 import traceback
+
+
+# The two errors that mean the bytes themselves are unusable. Every other
+# sqlite3.DatabaseError ("database is locked", disk I/O, "unable to open") is
+# a condition of the moment, and open() re-raises it rather than quarantining.
+_UNREADABLE = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 
 
 class SqliteCheckpoints:
@@ -37,32 +44,89 @@ class SqliteCheckpoints:
         self._saver = None
 
     def open(self):
+        """Open the conversation, and never let a corrupt file stop it.
+
+        The rename in save() means this build cannot commit half a file, but a
+        file written before that fix (or by anything else) can still be
+        unreadable. Reading it cannot repair it, and raising here happens
+        inside the container's setup: every later turn then dies before it
+        starts and nothing says why — the two silent days of 2026-11-30. So a
+        corrupt file is moved aside (kept, not deleted) and the thread starts
+        empty; losing the history is the small loss.
+
+        Only corruption is quarantined. sqlite3.DatabaseError is also what a
+        locked database, a disk I/O failure or an unopenable path raise, and
+        moving a healthy file aside for one of those would lose a good
+        conversation for a passing glitch — so anything that is not
+        SQLITE_CORRUPT or SQLITE_NOTADB is re-raised as before.
+        """
+        try:
+            return self._open()
+        except sqlite3.DatabaseError as exc:
+            code = getattr(exc, "sqlite_errorcode", None)
+            # An extended code keeps its primary one in the low byte
+            # (SQLITE_CORRUPT_VTAB = 267, for instance).
+            if code is None or (code & 0xFF) not in _UNREADABLE:
+                raise
+            traceback.print_exc()
+            if os.path.exists(self.path):
+                self._quarantine()
+            return self._open()
+
+    def _copy_volume_file(self, conn) -> None:
+        """Copy the Volume file into the local one.
+
+        The backup API, not a file copy: it reads a consistent snapshot. This
+        is the step that reads somebody else's bytes, so it is also the step
+        that raises when those bytes are unreadable.
+        """
+        src = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+        try:
+            src.backup(conn)
+        finally:
+            src.close()
+
+    def _open(self):
         from langgraph.checkpoint.sqlite import SqliteSaver
 
         _remove(self.local_path)
         conn = sqlite3.connect(self.local_path, check_same_thread=False)
-        if os.path.exists(self.path):
-            # The backup API, not a file copy: it reads a consistent snapshot.
-            src = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
-            try:
-                src.backup(conn)
-            finally:
-                src.close()
-        # Takes effect only on a new file. An old file without it still gets
-        # trimmed; it just never shrinks (VACUUM it once by hand).
-        conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
-        checkpointer = SqliteSaver(conn)
-        checkpointer.setup()
-        # After setup(), never before: setup() turns WAL back on, silently
-        # undoing this pragma. WAL keeps its index in shared memory (-wal and
-        # -shm files beside the database), which means nothing across a
-        # container boundary, and save() hands the Volume a backup of whichever
-        # mode is in force here. Measured: mode is wal after setup() and delete
-        # once this line runs; the file written by save() then carries delete.
-        conn.execute("PRAGMA journal_mode=DELETE")
+        try:
+            if os.path.exists(self.path):
+                self._copy_volume_file(conn)
+            # Takes effect only on a new file. An old file without it still gets
+            # trimmed; it just never shrinks (VACUUM it once by hand).
+            conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
+            checkpointer = SqliteSaver(conn)
+            checkpointer.setup()
+            # After setup(), never before: setup() turns WAL back on, silently
+            # undoing this pragma. WAL keeps its index in shared memory (-wal and
+            # -shm files beside the database), which means nothing across a
+            # container boundary, and save() hands the Volume a backup of whichever
+            # mode is in force here. Measured: mode is wal after setup() and delete
+            # once this line runs; the file written by save() then carries delete.
+            conn.execute("PRAGMA journal_mode=DELETE")
+        except BaseException:
+            # Leave no half-built handle behind for a retry to trip over.
+            conn.close()
+            _remove(self.local_path)
+            raise
         self._conn = conn
         self._saver = checkpointer
         return checkpointer
+
+    def _quarantine(self) -> None:
+        """Move the unreadable Volume file aside, keeping it for inspection."""
+        aside = f"{self.path}.corrupt-{time.strftime('%Y%m%dT%H%M%S')}"
+        try:
+            os.replace(self.path, aside)
+        except OSError:
+            traceback.print_exc()
+            # Nothing left to open: an empty database is better than a dead
+            # container, and the traceback above says what was lost.
+            _remove(self.path)
+            aside = "(could not be renamed; removed)"
+        print(f"checkpoints: unreadable database {aside}; starting an empty thread")
 
     def save(self) -> None:
         """Trim old checkpoints and put the file back on the Volume in one
