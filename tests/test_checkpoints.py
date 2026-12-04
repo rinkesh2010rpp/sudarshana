@@ -1,0 +1,273 @@
+"""The checkpoint store and what run_turn does with it.
+
+Why: on 2026-11-30 a turn crashed (OpenRouter 402) while SQLite was writing
+straight into the 35 GB checkpoint file on the Volume. The Volume committed
+it half-written, every later turn failed to open it, and nothing said so for
+two days. These tests pin the fix: the file on the Volume is only ever
+replaced whole, old checkpoints are trimmed so it stays small, a crashed
+turn's work is still saved, and the crash comes back as a reply the caller
+sends to the owner.
+
+The trim tests run a real LangGraph graph with deepagents' own messages
+channel (a DeltaChannel: new messages per checkpoint plus periodic full
+copies). A plain "keep the newest few" passes on plain checkpoints but
+silently empties that history, which is how the first version of this fix
+went wrong.
+"""
+import os
+import sqlite3
+from typing import Annotated
+
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langgraph.channels.delta import DeltaChannel
+from langgraph.checkpoint.base import empty_checkpoint
+from langgraph.graph import END, START, StateGraph
+from typing_extensions import TypedDict
+
+from sudarshana.infra.storage.sqlite import checkpoints as cp_mod
+from sudarshana.infra.storage.sqlite.checkpoints import SqliteCheckpoints
+
+THREAD = {"configurable": {"thread_id": "sudarshana", "checkpoint_ns": ""}}
+
+
+def _put(saver, payload: str = "x"):
+    cp = empty_checkpoint()
+    cp["channel_values"] = {"blob": payload}
+    saver.put(THREAD, cp, {"source": "test", "step": 0}, {})
+    return cp["id"]
+
+
+def _ids(path):
+    con = sqlite3.connect(path)
+    try:
+        return [r[0] for r in con.execute("select checkpoint_id from checkpoints order by checkpoint_id")]
+    finally:
+        con.close()
+
+
+def _store(tmp_path, name="local.db"):
+    (tmp_path / "volume").mkdir(exist_ok=True)
+    return SqliteCheckpoints(str(tmp_path / "volume" / "checkpoints.db"), local_path=str(tmp_path / name))
+
+
+def _graph(saver, snapshot_frequency=3, pad=""):
+    """A one-node agent whose messages channel is deepagents' DeltaChannel."""
+    from deepagents.graph import _messages_delta_reducer
+
+    class State(TypedDict):
+        messages: Annotated[
+            list[AnyMessage], DeltaChannel(_messages_delta_reducer, snapshot_frequency=snapshot_frequency)
+        ]
+
+    def model(state):
+        return {"messages": [AIMessage(f"reply {len(state['messages'])}{pad}")]}
+
+    g = StateGraph(State)
+    g.add_node("model", model)
+    g.add_edge(START, "model")
+    g.add_edge("model", END)
+    return g.compile(checkpointer=saver)
+
+
+def _turn(graph, i):
+    graph.invoke({"messages": [HumanMessage(f"turn {i}")]}, config=THREAD, durability="exit")
+
+
+def _messages(graph):
+    return [m.content for m in graph.get_state(THREAD).values["messages"]]
+
+
+def _local_ids(store):
+    return [r[0] for r in store._conn.execute("select checkpoint_id from checkpoints")]
+
+
+def _head_is_a_note(store):
+    meta = store._conn.execute(
+        "select metadata from checkpoints order by checkpoint_id desc limit 1"
+    ).fetchone()[0]
+    return bool(cp_mod._counters(meta))
+
+
+def test_the_live_database_is_not_the_volume_file(tmp_path):
+    store = _store(tmp_path)
+    saver = store.open()
+    _put(saver)
+    # Nothing reaches the Volume until save().
+    assert not os.path.exists(store.path)
+    store.save()
+    assert len(_ids(store.path)) == 1
+    assert not os.path.exists(store.path + ".tmp")
+
+
+def test_trimming_keeps_the_whole_conversation(tmp_path):
+    store = _store(tmp_path)
+    graph = _graph(store.open())
+    for i in range(12):
+        _turn(graph, i)
+        store.save()
+    msgs = _messages(graph)
+    assert len(msgs) == 24
+    assert msgs[0] == "turn 0" and msgs[-2] == "turn 11"
+    # Old checkpoints went; only the chain back to the last full copy stays.
+    assert len(_ids(store.path)) < 12
+
+
+def test_a_new_container_rebuilds_the_conversation_from_the_trimmed_file(tmp_path):
+    store = _store(tmp_path)
+    graph = _graph(store.open())
+    for i in range(10):
+        _turn(graph, i)
+        store.save()
+    before = _messages(graph)
+
+    second = SqliteCheckpoints(store.path, local_path=str(tmp_path / "other.db"))
+    assert _messages(_graph(second.open())) == before
+
+
+def test_trimmed_space_is_given_back(tmp_path):
+    store = _store(tmp_path)
+    graph = _graph(store.open(), snapshot_frequency=2, pad="y" * 50_000)
+    for i in range(20):
+        _turn(graph, i)
+        store.save()
+    # Untrimmed, the full copies alone would be about 20 x (20 x 50 KB) / 2,
+    # around 10 MB. Trimmed, about one full copy (~1 MB) remains.
+    assert os.path.getsize(store.path) < 3_000_000
+    assert len(_messages(graph)) == 40
+
+
+def test_a_wrong_trim_is_undone(tmp_path, monkeypatch):
+    """The safety net: if the chain walk ever keeps too little, LangGraph's
+    rebuild comes out different and the delete is rolled back."""
+    store = _store(tmp_path)
+    graph = _graph(store.open())
+    i = 0
+    while True:  # until the newest checkpoint is a note, not a full copy
+        _turn(graph, i)
+        i += 1
+        if i > 3 and _head_is_a_note(store):
+            break
+    before = _messages(graph)
+    rows_before = len(_local_ids(store))
+    monkeypatch.setattr(cp_mod, "_needed_chain", lambda rows: {rows[0][0]})  # the naive keep-latest
+    store.save()
+    assert _messages(graph) == before
+    assert len(_ids(store.path)) == rows_before
+
+
+def test_a_thread_without_a_full_copy_yet_is_left_whole(tmp_path):
+    store = _store(tmp_path)
+    graph = _graph(store.open(), snapshot_frequency=1000)
+    for i in range(5):
+        _turn(graph, i)
+        store.save()
+    assert len(_ids(store.path)) == len(_local_ids(store)) >= 5
+    assert len(_messages(graph)) == 10
+
+
+def test_a_new_container_starts_from_the_saved_file(tmp_path):
+    first = _store(tmp_path)
+    kept = _put(first.open())
+    first.save()
+
+    second = SqliteCheckpoints(first.path, local_path=str(tmp_path / "other.db"))
+    assert second.open().get_tuple(THREAD).checkpoint["id"] == kept
+
+
+# --- run_turn ---------------------------------------------------------------
+
+
+class _FakeCheckpoints:
+    def __init__(self, fail_save=False):
+        self.calls = []
+        self.fail_save = fail_save
+
+    def save(self):
+        self.calls.append("save")
+        if self.fail_save:
+            raise OSError("disk full")
+
+
+class _Graph:
+    def __init__(self, raises=None):
+        self.raises = raises
+
+    def invoke(self, invoke_input, config=None, durability=None):
+        if self.raises:
+            raise self.raises
+        return {"messages": [_Msg("done for now")]}
+
+
+class _Msg:
+    def __init__(self, content):
+        self.content = content
+        self.type = "ai"
+
+
+def _run(monkeypatch, graph, checkpoints):
+    from types import SimpleNamespace
+
+    from sudarshana.core import agent as agent_mod
+
+    for name in ("_asks_context", "_inbox_intake_context"):
+        monkeypatch.setattr(agent_mod, name, lambda *a: "")
+    monkeypatch.setattr(agent_mod, "_roadmap_context", lambda: "roadmap")
+    monkeypatch.setattr(agent_mod, "_maintain_knowledge", lambda: None)
+    monkeypatch.setattr(agent_mod, "_build_call_logger", lambda trigger: None)
+    monkeypatch.setattr(agent_mod, "_build_timing_handler", lambda: None)
+    monkeypatch.setattr(agent_mod, "_final_message", lambda msgs: msgs[-1].content)
+    monkeypatch.setattr(agent_mod, "_format_blurb", lambda msgs: "")
+    a = SimpleNamespace(graph=graph, deps=SimpleNamespace(checkpoints=checkpoints), turn_key=None)
+    return agent_mod.run_turn(a, "hello", "hourly", "turn:1")
+
+
+def test_a_good_turn_saves_its_thread(monkeypatch):
+    cps = _FakeCheckpoints()
+    result = _run(monkeypatch, _Graph(), cps)
+    assert (result.outcome, result.reply) == ("done", "done for now")
+    assert cps.calls == ["save"]
+
+
+def test_a_crash_still_saves_and_says_what_broke(monkeypatch):
+    from sudarshana.core.agent import CRASHED
+
+    class PaymentRequired(Exception):
+        pass
+
+    cps = _FakeCheckpoints()
+    result = _run(monkeypatch, _Graph(raises=PaymentRequired("requires more credits")), cps)
+    assert result.outcome == CRASHED
+    assert "PaymentRequired: requires more credits" in result.reply
+    assert "kept in the thread" in result.reply
+    # The calls before the crash did real work; the next turn must see it.
+    assert cps.calls == ["save"]
+
+
+def test_a_crash_whose_save_also_fails_says_so(monkeypatch):
+    from sudarshana.core.agent import CRASHED
+
+    result = _run(monkeypatch, _Graph(raises=RuntimeError("boom")), _FakeCheckpoints(fail_save=True))
+    assert result.outcome == CRASHED
+    assert "RuntimeError: boom" in result.reply
+    assert "could not be saved" in result.reply
+
+
+def test_a_crashed_turns_checkpoint_survives_a_save(tmp_path):
+    """The real store: what a crashed turn wrote is what the Volume gets."""
+    (tmp_path / "volume").mkdir()
+    store = _store(tmp_path)
+    saver = store.open()
+    _put(saver)
+    store.save()
+    crashed = _put(saver, "calls 1-3 of a crashed turn")
+    store.save()
+    assert _ids(store.path)[-1] == crashed
+
+
+def test_a_failed_save_is_reported_not_raised(monkeypatch):
+    from sudarshana.core.agent import CRASHED
+
+    result = _run(monkeypatch, _Graph(), _FakeCheckpoints(fail_save=True))
+    assert result.outcome == CRASHED
+    assert result.reply.startswith("done for now")
+    assert "could not be saved" in result.reply

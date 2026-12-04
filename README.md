@@ -88,7 +88,7 @@ Cron 0 * * * *  ──► hourly_trigger ──spawn──► hourly_checkin ─
 | Skills | `/data/skills/` is rescanned on every turn. |
 | Todos | `write_todos` (`TodoListMiddleware`). |
 | Summarization | Compacts the thread at ~70K tokens and keeps the last ~8K. The model profile is capped at 128K input. |
-| Checkpointer | `SqliteSaver` at `/data/checkpoints.db`, one thread (`sudarshana`). It checkpoints once per turn. |
+| Checkpointer | `SqliteSaver`, one thread (`sudarshana`), one checkpoint per turn. The messages are a LangGraph delta channel: each checkpoint stores the new messages, and every 50 updates one stores a full copy. The live file is on the container's disk. After every turn, crashed or not, it deletes checkpoints older than the newest full copy (checked against LangGraph's own rebuild, undone if that would change the history) and replaces `/data/checkpoints.db` with one rename. A crashed turn's reply tells the owner what broke. |
 | Subagent | The general-purpose `task` subagent, declared with its own summarization, todos and tool screen. |
 | Tools | File tools plus `execute`, `search_web` (DuckDuckGo via `ddgs`), `inbox_review` / `inbox_set_status`, the A2A tools, and `broker_register` / `broker_request` for outside accounts through `credential-broker/`. |
 | A2A | [a2a-hotplug](https://github.com/rinkesh2010rpp/a2a-hotplug) adds `add_agent` / `send_agent_task` / `check_agent_task`. Its store is the `sudarshana-a2a-agents` `modal.Dict`, kept alive by the hourly turn. |
