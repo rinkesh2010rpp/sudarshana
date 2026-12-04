@@ -24,6 +24,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 import traceback
 
 
@@ -37,26 +38,64 @@ class SqliteCheckpoints:
         self._saver = None
 
     def open(self):
+        """Open the conversation, and never let an unreadable file stop it.
+
+        The rename in save() means this build cannot commit half a file, but a
+        file written before that fix (or by anything else) can still be
+        unreadable. Reading it cannot repair it, and raising here happens
+        inside the container's setup: every later turn then dies before it
+        starts and nothing says why — the two silent days of 2026-11-30. So a
+        bad file is moved aside (kept, not deleted) and the thread starts
+        empty; losing the history is the small loss.
+        """
+        try:
+            return self._open()
+        except sqlite3.DatabaseError:
+            traceback.print_exc()
+            if os.path.exists(self.path):
+                self._quarantine()
+            return self._open()
+
+    def _open(self):
         from langgraph.checkpoint.sqlite import SqliteSaver
 
         _remove(self.local_path)
         conn = sqlite3.connect(self.local_path, check_same_thread=False)
-        if os.path.exists(self.path):
-            # The backup API, not a file copy: it reads a consistent snapshot.
-            src = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
-            try:
-                src.backup(conn)
-            finally:
-                src.close()
-        # Takes effect only on a new file. An old file without it still gets
-        # trimmed; it just never shrinks (VACUUM it once by hand).
-        conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
-        conn.execute("PRAGMA journal_mode=DELETE")
-        checkpointer = SqliteSaver(conn)
-        checkpointer.setup()
+        try:
+            if os.path.exists(self.path):
+                # The backup API, not a file copy: it reads a consistent snapshot.
+                src = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+                try:
+                    src.backup(conn)
+                finally:
+                    src.close()
+            # Takes effect only on a new file. An old file without it still gets
+            # trimmed; it just never shrinks (VACUUM it once by hand).
+            conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
+            conn.execute("PRAGMA journal_mode=DELETE")
+            checkpointer = SqliteSaver(conn)
+            checkpointer.setup()
+        except BaseException:
+            # Leave no half-built handle behind for a retry to trip over.
+            conn.close()
+            _remove(self.local_path)
+            raise
         self._conn = conn
         self._saver = checkpointer
         return checkpointer
+
+    def _quarantine(self) -> None:
+        """Move the unreadable Volume file aside, keeping it for inspection."""
+        aside = f"{self.path}.corrupt-{time.strftime('%Y%m%dT%H%M%S')}"
+        try:
+            os.replace(self.path, aside)
+        except OSError:
+            traceback.print_exc()
+            # Nothing left to open: an empty database is better than a dead
+            # container, and the traceback above says what was lost.
+            _remove(self.path)
+            aside = "(could not be renamed; removed)"
+        print(f"checkpoints: unreadable database {aside}; starting an empty thread")
 
     def save(self) -> None:
         """Trim old checkpoints and put the file back on the Volume in one

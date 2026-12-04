@@ -174,6 +174,33 @@ def test_a_new_container_starts_from_the_saved_file(tmp_path):
     assert second.open().get_tuple(THREAD).checkpoint["id"] == kept
 
 
+def test_an_unreadable_volume_file_does_not_kill_the_next_start(tmp_path):
+    """The other half of 2026-11-30: the fix stops new corruption, but a file
+    already broken (written before it, or by anything else) is unreadable and
+    cannot be repaired by reading. open() runs inside the container's setup,
+    so raising there means every later turn dies before it starts. It must
+    start an empty thread instead, and keep the bad file."""
+    store = _store(tmp_path)
+    with open(store.path, "wb") as f:
+        f.write(b"this is not a database" * 100)
+
+    saver = store.open()  # must not raise
+
+    kept = _put(saver, "after the break")
+    assert saver.get_tuple(THREAD).checkpoint["id"] == kept
+
+    aside = [p for p in os.listdir(os.path.dirname(store.path)) if ".corrupt-" in p]
+    assert len(aside) == 1, aside
+    with open(os.path.join(os.path.dirname(store.path), aside[0]), "rb") as f:
+        assert f.read(10) == b"this is no"
+
+    # And the empty thread saves back over the Volume file, so the next
+    # container opens a working one.
+    store.save()
+    third = SqliteCheckpoints(store.path, local_path=str(tmp_path / "third.db"))
+    assert third.open().get_tuple(THREAD).checkpoint["id"] == kept
+
+
 # --- run_turn ---------------------------------------------------------------
 
 
