@@ -307,6 +307,49 @@ def _run(monkeypatch, graph, checkpoints):
     return agent_mod.run_turn(a, "hello", "hourly", "turn:1")
 
 
+def test_a_reset_is_handed_out_once_then_forgotten(tmp_path):
+    """An empty thread cannot report its own reset — nobody is left to
+    remember it. The store holds the note instead, and hands it out exactly
+    once; a store that never reset has nothing to say."""
+    fresh = _store(tmp_path)
+    fresh.open()
+    assert fresh.take_reset_note() is None
+
+    other = tmp_path / "other"
+    other.mkdir()
+    store = _store(other)
+    with open(store.path, "wb") as f:
+        f.write(b"this is not a database" * 100)
+    store.open()
+
+    note = store.take_reset_note()
+    assert note is not None, "a reset must leave a note behind"
+    assert "unreadable and was reset" in note
+    assert store.path + ".corrupt-" in note, note
+    assert store.take_reset_note() is None, "the note must not be repeated"
+
+
+def test_a_reset_is_told_in_the_next_reply(monkeypatch):
+    """A reset leaves an empty thread, so the turn after it has no way to
+    know it happened — the reply has to say so, or it reaches Telegram as if
+    nothing were wrong. It must say so once, and only once."""
+    cps = _FakeCheckpoints()
+    kept = "the conversation history was unreadable and was reset; the old file is kept at /vol/checkpoints.db.corrupt-20261205T060000"
+
+    def take_reset_note():
+        note, cps.reset = cps.reset, None
+        return note
+
+    cps.reset = kept
+    cps.take_reset_note = take_reset_note
+
+    first = _run(monkeypatch, _Graph(), cps)
+    assert first.reply == f"done for now\n\n[{kept}]"
+
+    second = _run(monkeypatch, _Graph(), cps)
+    assert second.reply == "done for now", "the note must not be repeated"
+
+
 def test_a_good_turn_saves_its_thread(monkeypatch):
     cps = _FakeCheckpoints()
     result = _run(monkeypatch, _Graph(), cps)

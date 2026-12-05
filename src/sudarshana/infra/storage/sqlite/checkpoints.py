@@ -42,6 +42,9 @@ class SqliteCheckpoints:
         )
         self._conn = None
         self._saver = None
+        # Set when open() had to quarantine an unreadable file; run_turn
+        # takes it once and puts it in its reply (see take_reset_note).
+        self.reset_note = None
 
     def open(self):
         """Open the conversation, and never let a corrupt file stop it.
@@ -126,7 +129,29 @@ class SqliteCheckpoints:
             # container, and the traceback above says what was lost.
             _remove(self.path)
             aside = "(could not be renamed; removed)"
+        if aside.startswith("("):
+            self.reset_note = (
+                "the conversation history was unreadable and was reset; "
+                "nothing of the old file could be kept"
+            )
+        else:
+            self.reset_note = (
+                f"the conversation history was unreadable and was reset; "
+                f"the old file is kept at {aside}"
+            )
         print(f"checkpoints: unreadable database {aside}; starting an empty thread")
+
+    def take_reset_note(self) -> str | None:
+        """The note from a reset, handed out once, then forgotten.
+
+        A reset leaves an empty thread, so the turn that follows cannot know
+        it happened — nobody is left to remember. The note has to travel
+        outside the conversation: run_turn takes it and adds it to its reply,
+        which reaches the owner on Telegram. Once taken it is cleared, so
+        later turns do not repeat it.
+        """
+        note, self.reset_note = self.reset_note, None
+        return note
 
     def save(self) -> None:
         """Trim old checkpoints and put the file back on the Volume in one
