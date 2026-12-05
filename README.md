@@ -82,7 +82,7 @@ Cron 0 * * * *  ──► hourly_trigger ──spawn──► hourly_checkin ─
 
 | Piece | What it does |
 |---|---|
-| Model | OpenRouter through `ChatOpenRouter` (`USE_OPENROUTER=1`, `OPENROUTER_MODEL`). Reasoning is sent back on later calls, and there is no provider pinning. The `ChatOpenAI` branch points at a self-hosted endpoint and is kept only as a fallback. |
+| Model | Built in `core/models.py`. OpenRouter through `ChatOpenRouter` (`USE_OPENROUTER=1`, `OPENROUTER_MODEL`): reasoning is sent back on later calls, and there is no provider pinning. With `USE_SELF_HOSTED=1`, a self-hosted llama.cpp server (Bonsai 2.5 today) is the main model and OpenRouter takes any call it fails (`ModelFallbackMiddleware`, also on the subagent and the summarizer). The self-hosted client keeps the model's reasoning, trusts only `LLM_CA_CERT`, moves mid-thread system messages to user notes (Qwen-family templates refuse them), and shrinks the context limits to the server's window. |
 | Backend | `LocalShellBackend` rooted at `/data`. The shell env is `os.environ` minus the model/telegram/webhook secrets (`SHELL_WITHHELD_SECRETS`); `GITHUB_TOKEN` and system vars stay. This only blocks a naive env dump — the parent process still holds the secrets (readable via `/proc`), so it is not isolation. Middleware artifacts also go to the Volume. |
 | Memory | `/data/memory/state.md` and the knowledge `index.md` are reloaded into the system message on every turn. |
 | Skills | `/data/skills/` is rescanned on every turn. |
@@ -136,7 +136,9 @@ code reads these names:
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_ID` | The bot, and the only user it answers |
 | `TELEGRAM_WEBHOOK_SECRET` | Shared secret proving a webhook request came from Telegram; forgeries are rejected before any work runs |
 | `USE_OPENROUTER`, `OPENROUTER_MODEL`, `OPENROUTER_API_KEY` | The production model. The key is also used by Jev. |
-| `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY` | The fallback OpenAI-compatible endpoint, used when `USE_OPENROUTER` is unset; `LLM_BASE_URL` is then required |
+| `USE_SELF_HOSTED`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | A self-hosted OpenAI-compatible server. `USE_SELF_HOSTED=1` makes it the main model, with OpenRouter as fallback when `USE_OPENROUTER=1` too. With neither flag it is used alone. `LLM_API_KEY` is withheld from the shell |
+| `LLM_CA_CERT` | The self-hosted server's certificate (PEM text), the only one trusted for it; unset uses the system list |
+| `LLM_CONTEXT_TOKENS`, `LLM_REASONING_EFFORT` | The server's context window (default 65536; limits and the summary point scale with it) and Bonsai's thinking level (default `medium`; empty to leave it to the server) |
 | `GITHUB_TOKEN` | Git push and `gh` from the agent's shell |
 | `BROKER_URL`, `BROKER_TOKEN_ID`, `BROKER_TOKEN_SECRET` | The credential broker's endpoint and proxy token, used by the broker tools; withheld from the shell |
 | `JEV_TOOL_SCREEN`, `JEV_TOOL_SCREEN_TIMEOUT_S`, `JEV_TOOL_SCREEN_RULES` | The tool-result screen (off unless set to `1`) |
