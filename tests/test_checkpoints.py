@@ -45,6 +45,15 @@ def _ids(path):
         con.close()
 
 
+def _journal_mode(path):
+    """The mode the file itself carries, read on a connection that closes at once."""
+    con = sqlite3.connect(path)
+    try:
+        return con.execute("PRAGMA journal_mode").fetchone()[0]
+    finally:
+        con.close()
+
+
 def _store(tmp_path, name="local.db"):
     (tmp_path / "volume").mkdir(exist_ok=True)
     return SqliteCheckpoints(str(tmp_path / "volume" / "checkpoints.db"), local_path=str(tmp_path / name))
@@ -97,6 +106,22 @@ def test_the_live_database_is_not_the_volume_file(tmp_path):
     store.save()
     assert len(_ids(store.path)) == 1
     assert not os.path.exists(store.path + ".tmp")
+
+
+def test_the_volume_file_is_not_written_in_wal_mode(tmp_path):
+    """WAL keeps its index in shared memory, which does not survive a container.
+
+    The pragma has to be issued after SqliteSaver.setup(), because setup()
+    turns WAL back on; issued before it, the mode is silently lost and the file
+    handed to the Volume is a WAL database with -wal/-shm sidecars. The file on
+    disk is the witness here, not the connection the store keeps open.
+    """
+    store = _store(tmp_path)
+    _put(store.open())
+    store.save()
+    assert _journal_mode(store.path) == "delete"
+    assert not os.path.exists(store.path + "-wal")
+    assert not os.path.exists(store.path + "-shm")
 
 
 def test_trimming_keeps_the_whole_conversation(tmp_path):
