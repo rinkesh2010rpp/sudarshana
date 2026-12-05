@@ -222,10 +222,11 @@ ssh -N -L 8000:127.0.0.1:8000 <the machine>
 
 ### Dependencies
 
-The Modal image installs packages from the `pip_install(...)` list in `app.py`.
-**It does not read `requirements.txt`**, so update both when you add a
-dependency. Taster and a2a-hotplug are pinned to git tags so that a change in
-either can't reach the agent unannounced. Everything else is unpinned.
+`requirements.txt` is the one package list: the Modal image installs from it
+(`pip_install_from_requirements` in `app.py`), and so do local runs and the
+server runtime. Any edit to it, comments included, reinstalls the packages on
+the next deploy. Taster and a2a-hotplug are pinned to git tags so that a change
+in either can't reach the agent unannounced. Everything else is unpinned.
 
 ## Debugging
 
