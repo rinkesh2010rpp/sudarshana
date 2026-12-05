@@ -4,8 +4,9 @@ import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
-from sudarshana.core.config import OWNER_NAME, PROJECT_URL, VOLUME_PATH
+from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 from sudarshana.core.messages import _final_message, _format_blurb, _timestamp
+from sudarshana.core.models import build_models
 from sudarshana.core.prompt import render_system_prompt
 from sudarshana.core.tracing import _build_call_logger, _build_timing_handler
 from sudarshana.integrations.a2a import _a2a_log, _a2a_screen
@@ -90,7 +91,6 @@ def build_agent(deps) -> Agent:
     from deepagents.middleware.skills import SkillsMiddleware
     from deepagents.middleware.summarization import SummarizationMiddleware
     from langchain_core.tools import tool
-    from langchain_openai import ChatOpenAI
 
     # Appends state.md and the knowledge index to the compiled system
     # message. The small custom template keeps per-call cost low (the
@@ -374,50 +374,19 @@ def build_agent(deps) -> Agent:
     broker_tools = [tool(broker_register), tool(broker_request)]
     search_tools = [*search_tools, *inbox_tools, *ask_tools, *roadmap_tools, *broker_tools]
 
-    # Production runs on OpenRouter (USE_OPENROUTER=1, OPENROUTER_MODEL /
-    # OPENROUTER_API_KEY). The else branch targets the self-hosted Qwen
-    # endpoint on Modal, which is stopped; it is kept only as a fallback.
-    # Groq was tried and dropped: its 8K tokens/min cap is below this
-    # agent's ~12K-token calls.
-    if os.environ.get("USE_OPENROUTER"):
-        # ChatOpenRouter, not ChatOpenAI: it keeps the model's reasoning
-        # fields (ChatOpenAI drops them) and sends them back on later
-        # calls, which DeepSeek requires whenever tools are present.
-        from langchain_openrouter import ChatOpenRouter
-
-        llm = ChatOpenRouter(
-            model=os.environ["OPENROUTER_MODEL"],
-            api_key=os.environ["OPENROUTER_API_KEY"],
-            # Reasoning models spend max_tokens on thinking; 4096 ended
-            # runs empty.
-            max_tokens=32768,
-            # Milliseconds here, unlike ChatOpenAI's seconds (10 minutes).
-            timeout=600_000,
-            # OpenRouter attribution (HTTP-Referer / X-Title). The
-            # defaults are LangChain's, so usage showed as "langchain".
-            # Same referer as the Jev calls.
-            app_url=PROJECT_URL,
-            app_title="sudarshana",
-            # No provider pinning: pinning Fireworks cost ~$30/mo. If a
-            # cheap host mangles tool calls, add a provider "ignore" /
-            # "quantizations" filter rather than an order.
-        )
-    else:
-        llm = ChatOpenAI(
-            model=os.environ.get("LLM_MODEL", "qwen"),
-            # No default: the old self-hosted endpoint belonged to one
-            # Modal workspace. Set it in .env when USE_OPENROUTER is off.
-            base_url=os.environ["LLM_BASE_URL"],
-            api_key=os.environ.get("LLM_API_KEY", "dummy"),
-            max_tokens=32768,
-            timeout=600,
-        )
+    # Which model(s), and the context limits that go with them: see
+    # core/models.py. Production is OpenRouter alone, or a self-hosted server
+    # (USE_SELF_HOSTED=1) with OpenRouter taking the calls it fails. Groq
+    # was tried and dropped: its 8K tokens/min cap is below this agent's
+    # ~12K-token calls.
+    #
     # deepagents (>=0.7.22) refuses any call above 95% of max_input_tokens
-    # minus max_tokens: 128K here → ~88K. DeepSeek V4 takes 1M, but
+    # minus max_tokens: on OpenRouter 128K → ~88K. DeepSeek V4 takes 1M, but
     # unpinned hosts may cap lower, so stay conservative. Summarization is
-    # set explicitly at 70K below, not as a fraction of this limit (the
-    # default 85% would sit above the ~88K budget and never get to run).
-    llm.profile = {**(llm.profile or {}), "max_input_tokens": 128_000}
+    # set explicitly below, not as a fraction of this limit (the default 85%
+    # would sit above that budget and never get to run).
+    models = build_models()
+    llm = models.primary
 
     # The shell is passed an explicit env = os.environ minus the named
     # secrets (SHELL_WITHHELD_SECRETS: model, Telegram, broker, web chat
@@ -451,18 +420,19 @@ def build_agent(deps) -> Agent:
 
     def summarization():
         # Replaces the built-in one by name. Compacts the thread at ~70K
-        # tokens and keeps the last ~8K, as the old 82K profile did.
+        # tokens (less on a small self-hosted window) and keeps the last ~8K,
+        # as the old 82K profile did.
         return SummarizationMiddleware(
-            llm,
+            models.summarizer(),
             backend=backend,
-            trigger=("tokens", 70_000),
-            keep=("tokens", 8_000),
+            trigger=("tokens", models.summarize_at),
+            keep=("tokens", models.keep),
             # The class default (4000) shows the summary model only the
             # last 4K tokens; the built-in factory passes None (all of it).
             trim_tokens_to_summarize=None,
             truncate_args_settings={
-                "trigger": ("tokens", 70_000),
-                "keep": ("tokens", 8_000),
+                "trigger": ("tokens", models.summarize_at),
+                "keep": ("tokens", models.keep),
             },
         )
 
@@ -470,7 +440,11 @@ def build_agent(deps) -> Agent:
 
     # deepagents no longer adds write_todos by default; the prompt relies on it.
     from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
-    from langchain.agents.middleware import TodoListMiddleware
+    from langchain.agents.middleware import ModelFallbackMiddleware, TodoListMiddleware
+
+    # A failed call on the main model (server down, timeout, error) is
+    # retried on the next one: same request, so the turn carries on.
+    fallback = [ModelFallbackMiddleware(*models.fallbacks)] if models.fallbacks else []
 
     from a2a_hotplug import A2AMiddleware
 
@@ -483,6 +457,7 @@ def build_agent(deps) -> Agent:
     )
 
     main_middleware = [
+        *fallback,
         memory_middleware,
         *([skills_middleware] if skills_middleware else []),
         TodoListMiddleware(),
@@ -493,7 +468,7 @@ def build_agent(deps) -> Agent:
     # general-purpose subagent, which has search_web and execute too, so
     # declare it with its own. A declared subagent gets the main agent's
     # model and tools but not its middleware.
-    subagent_middleware = [summarization(), TodoListMiddleware()]
+    subagent_middleware = [*fallback, summarization(), TodoListMiddleware()]
     if TOOL_SCREEN_ENABLED:
         taster = _build_tool_screen()  # one instance, shared by both
         main_middleware.append(taster)
