@@ -199,6 +199,67 @@ def test_a_new_container_starts_from_the_saved_file(tmp_path):
     assert second.open().get_tuple(THREAD).checkpoint["id"] == kept
 
 
+def test_an_unreadable_volume_file_does_not_kill_the_next_start(tmp_path):
+    """The other half of 2026-11-30: the fix stops new corruption, but a file
+    already broken (written before it, or by anything else) is unreadable and
+    cannot be repaired by reading. open() runs inside the container's setup,
+    so raising there means every later turn dies before it starts. It must
+    start an empty thread instead, and keep the bad file."""
+    store = _store(tmp_path)
+    with open(store.path, "wb") as f:
+        f.write(b"this is not a database" * 100)
+
+    saver = store.open()  # must not raise
+
+    kept = _put(saver, "after the break")
+    assert saver.get_tuple(THREAD).checkpoint["id"] == kept
+
+    aside = [p for p in os.listdir(os.path.dirname(store.path)) if ".corrupt-" in p]
+    assert len(aside) == 1, aside
+    with open(os.path.join(os.path.dirname(store.path), aside[0]), "rb") as f:
+        assert f.read(10) == b"this is no"
+
+    # And the empty thread saves back over the Volume file, so the next
+    # container opens a working one.
+    store.save()
+    third = SqliteCheckpoints(store.path, local_path=str(tmp_path / "third.db"))
+    assert third.open().get_tuple(THREAD).checkpoint["id"] == kept
+
+
+def test_a_locked_database_is_not_quarantined(tmp_path, monkeypatch):
+    """sqlite3.DatabaseError also covers "database is locked", disk I/O and
+    "unable to open" — none of which mean the bytes are bad. Quarantining on
+    those would move a healthy conversation aside for a passing glitch, so
+    only SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) may trigger it; the rest
+    must propagate untouched and leave the file where it was."""
+    store = _store(tmp_path)
+    kept = _put(store.open(), "before the glitch")
+    store.save()
+
+    class _Locked(sqlite3.OperationalError):
+        sqlite_errorcode = sqlite3.SQLITE_BUSY
+        sqlite_errorname = "SQLITE_BUSY"
+
+    def boom(self, conn):
+        raise _Locked("database is locked")
+
+    monkeypatch.setattr(SqliteCheckpoints, "_copy_volume_file", boom)
+
+    second = SqliteCheckpoints(store.path, local_path=str(tmp_path / "second.db"))
+    try:
+        second.open()
+    except _Locked:
+        pass
+    else:
+        raise AssertionError("a locked database must not be swallowed")
+
+    assert os.path.exists(store.path), "the healthy file was moved aside"
+    assert not [p for p in os.listdir(tmp_path) if ".corrupt-" in p]
+    monkeypatch.undo()
+    third = SqliteCheckpoints(store.path, local_path=str(tmp_path / "third.db"))
+    assert third.open().get_tuple(THREAD).checkpoint["id"] == kept
+
+
 # --- run_turn ---------------------------------------------------------------
 
 
@@ -244,6 +305,49 @@ def _run(monkeypatch, graph, checkpoints):
     monkeypatch.setattr(agent_mod, "_format_blurb", lambda msgs: "")
     a = SimpleNamespace(graph=graph, deps=SimpleNamespace(checkpoints=checkpoints), turn_key=None)
     return agent_mod.run_turn(a, "hello", "hourly", "turn:1")
+
+
+def test_a_reset_is_handed_out_once_then_forgotten(tmp_path):
+    """An empty thread cannot report its own reset — nobody is left to
+    remember it. The store holds the note instead, and hands it out exactly
+    once; a store that never reset has nothing to say."""
+    fresh = _store(tmp_path)
+    fresh.open()
+    assert fresh.take_reset_note() is None
+
+    other = tmp_path / "other"
+    other.mkdir()
+    store = _store(other)
+    with open(store.path, "wb") as f:
+        f.write(b"this is not a database" * 100)
+    store.open()
+
+    note = store.take_reset_note()
+    assert note is not None, "a reset must leave a note behind"
+    assert "unreadable and was reset" in note
+    assert store.path + ".corrupt-" in note, note
+    assert store.take_reset_note() is None, "the note must not be repeated"
+
+
+def test_a_reset_is_told_in_the_next_reply(monkeypatch):
+    """A reset leaves an empty thread, so the turn after it has no way to
+    know it happened — the reply has to say so, or it reaches Telegram as if
+    nothing were wrong. It must say so once, and only once."""
+    cps = _FakeCheckpoints()
+    kept = "the conversation history was unreadable and was reset; the old file is kept at /vol/checkpoints.db.corrupt-20261205T060000"
+
+    def take_reset_note():
+        note, cps.reset = cps.reset, None
+        return note
+
+    cps.reset = kept
+    cps.take_reset_note = take_reset_note
+
+    first = _run(monkeypatch, _Graph(), cps)
+    assert first.reply == f"done for now\n\n[{kept}]"
+
+    second = _run(monkeypatch, _Graph(), cps)
+    assert second.reply == "done for now", "the note must not be repeated"
 
 
 def test_a_good_turn_saves_its_thread(monkeypatch):

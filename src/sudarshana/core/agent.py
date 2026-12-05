@@ -547,6 +547,9 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
     # The step cap catches a looping run; the timeout is the real backstop.
     cfg = {"callbacks": [_build_timing_handler(), _build_call_logger(trigger)], "recursion_limit": RECURSION_LIMIT, **CONVERSATION_THREAD}
     checkpoints = agent.deps.checkpoints
+    # A reset leaves an empty thread, so this turn cannot know it happened:
+    # the store says so once, and the reply carries it to the owner.
+    reset_note = _take_reset_note(checkpoints)
     try:
         # Checkpoint once at turn end, not per step (~77 snapshots/turn);
         # we never resume mid-turn.
@@ -561,7 +564,8 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
         _save_thread(checkpoints)
         return TurnResult(
             reply=f"[hit the {RECURSION_LIMIT}-step safety limit this cycle without finishing — "
-            "stopping. Likely looping or over-scoped. No trace for this run.]",
+            "stopping. Likely looping or over-scoped. No trace for this run.]"
+            + reset_note,
             outcome=STEP_LIMIT,
         )
     except Exception as e:  # noqa: BLE001 — any crash becomes a report, not silence
@@ -577,7 +581,8 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
             reply=f"[turn crashed: {type(e).__name__}: {str(e)[:300]} — "
             + ("what it did before the crash is kept in the thread"
                if saved else "the thread could not be saved; the next turn starts from the one before")
-            + "; files it wrote are kept. Traceback in the logs.]",
+            + "; files it wrote are kept. Traceback in the logs.]"
+            + reset_note,
             outcome=CRASHED,
         )
     finally:
@@ -597,10 +602,25 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
     if not _save_thread(checkpoints):
         return TurnResult(
             reply=reply + "\n\n[the conversation thread could not be saved this turn — "
-            "the next turn starts from the one before. Traceback in the logs.]",
+            "the next turn starts from the one before. Traceback in the logs.]"
+            + reset_note,
             outcome=CRASHED,
         )
-    return TurnResult(reply=reply, outcome="done")
+    return TurnResult(reply=reply + reset_note, outcome="done")
+
+
+def _take_reset_note(checkpoints) -> str:
+    """The reply suffix for a checkpoint reset: "" when there was none.
+
+    Bracket-wrapped and taken exactly once — the store clears it, so only
+    the first reply after a reset mentions it. A store without the method
+    (tests, or a different implementation) simply has nothing to say.
+    """
+    take = getattr(checkpoints, "take_reset_note", None)
+    if take is None:
+        return ""
+    note = take()
+    return f"\n\n[{note}]" if note else ""
 
 
 def _save_thread(checkpoints) -> bool:
