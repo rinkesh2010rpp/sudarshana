@@ -51,9 +51,15 @@ class SqliteCheckpoints:
         # Takes effect only on a new file. An old file without it still gets
         # trimmed; it just never shrinks (VACUUM it once by hand).
         conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
-        conn.execute("PRAGMA journal_mode=DELETE")
         checkpointer = SqliteSaver(conn)
         checkpointer.setup()
+        # After setup(), never before: setup() turns WAL back on, silently
+        # undoing this pragma. WAL keeps its index in shared memory (-wal and
+        # -shm files beside the database), which means nothing across a
+        # container boundary, and save() hands the Volume a backup of whichever
+        # mode is in force here. Measured: mode is wal after setup() and delete
+        # once this line runs; the file written by save() then carries delete.
+        conn.execute("PRAGMA journal_mode=DELETE")
         self._conn = conn
         self._saver = checkpointer
         return checkpointer
