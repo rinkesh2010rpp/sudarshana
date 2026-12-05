@@ -78,7 +78,7 @@ image = (
         # Pinned to a tag so a Taster change can't reach the agent unannounced.
         "taster-ai[langchain] @ git+https://github.com/rinkesh2010rpp/taster-ai@v0.2.0.dev0",
         # External A2A agents. Pinned to a tag, like Taster; it pins a2a-sdk.
-        "a2a-hotplug @ git+https://github.com/rinkesh2010rpp/a2a-hotplug@v0.1.0",
+        "a2a-hotplug @ git+https://github.com/rinkesh2010rpp/a2a-hotplug@v0.1.1",
     )
     # Last, so editing the script doesn't reinstall the packages above.
     # Not /tmp: copying a file there breaks that folder's permissions, and apt needs it.
