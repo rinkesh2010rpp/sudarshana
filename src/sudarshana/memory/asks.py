@@ -1,5 +1,7 @@
 """The ask list: what the agent needs from its owner."""
+import functools
 import os
+import threading
 
 from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 
@@ -12,12 +14,28 @@ from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 # Stored in /data/memory/asks.json, the file /control's overview already
 # serves: "asks" holds OPEN asks only (the panel shows that list as-is), with
 # the fields it reads (id, ask, detail, asked_at); "closed" keeps the record.
-# Turns run one at a time in one container, so a plain file is safe here.
+# Turns run one at a time in one container, but one turn's tools run in
+# parallel threads, so writes go through _LOCK.
 ASKS_PATH = os.path.join(VOLUME_PATH, "memory", "asks.json")
 ASKS_WHAT = (
     f"What Sudarshana needs from {OWNER_NAME}, served by /api/control/overview. "
     "Written only by the ask_owner / resolve_ask tools — do not edit by hand."
 )
+
+# Tools from one model step run in parallel threads (five add_task calls at
+# 13:04 PST 12-06 tore roadmap.json), so every load-change-save holds this lock,
+# and each write uses its own temp file.
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
+
+
 ASK_DEFAULT_DAYS = 3
 ASK_MAX_DAYS = 14
 # Asking is meant to be rare; a cap forces closing or dropping old asks first.
@@ -99,7 +117,7 @@ def _asks_save(deps, asks: list) -> None:
     open_ = [a for a in asks if a["status"] == "open"]
     closed = [a for a in asks if a["status"] != "open"][-ASK_KEEP_CLOSED:]
     os.makedirs(os.path.dirname(ASKS_PATH), exist_ok=True)
-    tmp = ASKS_PATH + ".tmp"
+    tmp = f"{ASKS_PATH}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"_what": ASKS_WHAT, "asks": open_, "closed": closed}, f, indent=1, ensure_ascii=False)
     os.replace(tmp, ASKS_PATH)
@@ -143,6 +161,7 @@ def _asks_expire(asks: list, now) -> list:
     return expired
 
 
+@_locked
 def _ask_create(deps, question: str, why: str, options: str = "", expires_days: int = ASK_DEFAULT_DAYS,
                 now=None) -> dict:
     """Record a new ask and send it to the owner. Nothing is stored unless the
@@ -209,6 +228,7 @@ def _ask_create(deps, question: str, why: str, options: str = "", expires_days: 
     return {"ok": True, "id": ask_id, "expires": record["expires"]}
 
 
+@_locked
 def _ask_resolve(deps, ask_id: str, outcome: str, status: str = "answered", now=None) -> dict:
     """Close one open ask with what came of it."""
     ask_id = (ask_id or "").strip().strip("[]").removeprefix("ask ").strip()
@@ -247,6 +267,7 @@ def _asks_context(deps, now=None) -> str:
         return f"(Open asks to {OWNER_NAME}: the list could not be read this turn.)"
 
 
+@_locked
 def _asks_context_unsafe(deps, now=None) -> str:
     now = now or _utcnow()
     asks = _asks_load()
