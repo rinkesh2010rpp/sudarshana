@@ -169,6 +169,23 @@ def test_tasks_queue_in_order_and_take_a_position(mod):
     assert [t["id"] for t in _store(mod)[0]["tasks"]] == ["t3", "t1", "t2"]
 
 
+def test_parallel_task_adds_all_land_and_leave_valid_json(mod):
+    """One model step's tool calls run in parallel threads: five add_task calls
+    at 13:04 PST 12-06 raced on one temp file, crashed the turn, lost two tasks
+    and left roadmap.json with trailing bytes."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    _active(mod)
+    with ThreadPoolExecutor(8) as ex:
+        results = list(ex.map(
+            lambda n: mod._task_add(DEPS[0], "gate-axe", f"T{n}", f"t{n} done", now=T0), range(8)))
+    assert all(r["ok"] for r in results)
+    json.loads(Path(mod.ROADMAP_PATH).read_text(encoding="utf-8"))  # whole file parses
+    tasks = _store(mod)[0]["tasks"]
+    assert sorted(t["title"] for t in tasks) == sorted(f"T{n}" for n in range(8))
+    assert len({t["id"] for t in tasks}) == 8
+
+
 def test_one_task_doing_at_a_time_and_only_on_an_active_initiative(mod):
     _new(mod)
     mod._task_add(DEPS[0], "gate-axe", "A", "a done", now=T0)

@@ -1,5 +1,7 @@
 """The roadmap: initiatives and their tasks, owned by code."""
+import functools
 import os
+import threading
 
 from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 from sudarshana.memory.asks import _utcnow
@@ -14,8 +16,8 @@ from sudarshana.memory.asks import _utcnow
 # The prose stays in each initiative's doc, /data/actions/<id>.md, which the
 # record links to. The same records feed the per-turn "Roadmap" note (what to
 # work on) and /api/control/roadmap (what the owner sees), so the two can't
-# drift. Turns run one at a time in one container, so a plain file is safe,
-# as with asks.json.
+# drift. Turns run one at a time in one container, but one turn's tools run
+# in parallel threads, so writes go through _LOCK (as with asks.json).
 ROADMAP_PATH = os.path.join(VOLUME_PATH, "memory", "roadmap.json")
 ACTIONS_DIR = os.path.join(VOLUME_PATH, "actions")
 ACTIONS_ARCHIVE_DIR = os.path.join(ACTIONS_DIR, "archive")
@@ -23,6 +25,19 @@ ROADMAP_WHAT = (
     "Sudarshana's roadmap: initiatives and their tasks, served by "
     "/api/control/roadmap. Written only by the roadmap tools — do not edit by hand."
 )
+
+# Tools from one model step run in parallel threads (five add_task calls at
+# 13:04 PST 12-06 tore roadmap.json), so every load-change-save holds this lock,
+# and each write uses its own temp file.
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
 INITIATIVE_STATUSES = ("proposed", "active", "waiting", "blocked", "done", "declined")
 INITIATIVE_OPEN = ("proposed", "active", "waiting", "blocked")
 # Allowed moves. Closed states are final: reopening means a new initiative.
@@ -80,7 +95,7 @@ def _roadmap_save(deps, items: list) -> None:
     import json
 
     os.makedirs(os.path.dirname(ROADMAP_PATH), exist_ok=True)
-    tmp = ROADMAP_PATH + ".tmp"
+    tmp = f"{ROADMAP_PATH}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"_what": ROADMAP_WHAT, "initiatives": items}, f, indent=1, ensure_ascii=False)
     os.replace(tmp, ROADMAP_PATH)
@@ -185,6 +200,7 @@ def _rm_archive_doc(it: dict, now) -> None:
     it["doc"] = dst
 
 
+@_locked
 def _initiative_create(deps, initiative_id: str, title: str, objective: str, done_when: str,
                        asked_by: str = "", status: str = "proposed", priority: int = 0,
                        links=None, now=None) -> dict:
@@ -238,6 +254,7 @@ def _initiative_create(deps, initiative_id: str, title: str, objective: str, don
     return {"ok": True, "initiative": it}
 
 
+@_locked
 def _initiative_update(deps, initiative_id: str, status: str = "", title: str = "", objective: str = "",
                        done_when: str = "", priority=None, blocked_on: str = "", reason: str = "",
                        outcome: str = "", links=None, now=None) -> dict:
@@ -300,6 +317,7 @@ def _initiative_update(deps, initiative_id: str, status: str = "", title: str = 
     return {"ok": True, "initiative": it}
 
 
+@_locked
 def _task_add(deps, initiative_id: str, title: str, done_when: str, position=None, now=None) -> dict:
     now = now or _utcnow()
     title, done_when = _rm_text(title), _rm_text(done_when)
@@ -345,6 +363,7 @@ def _task_add(deps, initiative_id: str, title: str, done_when: str, position=Non
     return {"ok": True, "task": task, "initiative": it["id"]}
 
 
+@_locked
 def _task_update(deps, initiative_id: str, task_id: str, status: str = "", title: str = "",
                  done_when: str = "", handoff: str = "", deliverables=None,
                  blocked_on: str = "", reason: str = "", now=None) -> dict:
