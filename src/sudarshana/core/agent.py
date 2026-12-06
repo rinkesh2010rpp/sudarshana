@@ -420,8 +420,8 @@ def build_agent(deps) -> Agent:
 
     def summarization():
         # Replaces the built-in one by name. Compacts the thread at ~70K
-        # tokens (less on a small self-hosted window) and keeps the last ~8K,
-        # as the old 82K profile did.
+        # tokens on OpenRouter, 60% of the window on a self-hosted server, and
+        # keeps the last ~8K.
         return SummarizationMiddleware(
             models.summarizer(),
             backend=backend,
