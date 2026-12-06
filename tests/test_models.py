@@ -3,7 +3,7 @@
 Why: the agent can now run on a self-hosted llama.cpp server (Bonsai) with
 OpenRouter as fallback. These pin which env picks which setup, that the
 smaller window shrinks the limits with it, that the model's reasoning is kept
-and sent back, and that system messages are reshaped for Qwen-family
+but never sent back, and that system messages are reshaped for Qwen-family
 templates, which refuse a system message anywhere but first.
 """
 import pytest
@@ -69,14 +69,14 @@ def _payload(messages):
     return llm._get_request_payload(messages)["messages"]
 
 
-def test_reasoning_is_sent_back():
-    out = _payload([
-        HumanMessage("hi"),
-        AIMessage("hello", additional_kwargs={"reasoning_content": "they greeted me"}),
-        HumanMessage("again"),
-    ])
-    assert out[1]["reasoning_content"] == "they greeted me"
-    assert "reasoning_content" not in out[0] and "reasoning_content" not in out[2]
+def test_reasoning_is_never_sent_back():
+    # Kept on the message for the logs, left out of every request: the prompt
+    # stays append-only, so Bonsai never has to re-read past a dropped thought.
+    reply = AIMessage("hello", additional_kwargs={"reasoning_content": "they greeted me"})
+    out = _payload([HumanMessage("hi"), reply, HumanMessage("again")])
+    assert all("reasoning_content" not in d for d in out)
+    assert out[1]["content"] == "hello"
+    assert reply.additional_kwargs["reasoning_content"] == "they greeted me"
 
 
 def test_system_messages_only_first():
