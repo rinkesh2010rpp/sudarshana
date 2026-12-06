@@ -148,7 +148,7 @@ def _self_hosted(max_tokens: int):
 @functools.cache
 def self_hosted_class():
     # Built on first use so importing this module doesn't import langchain.
-    from langchain_core.messages import AIMessage, SystemMessage
+    from langchain_core.messages import SystemMessage
     from langchain_openai import ChatOpenAI
 
     class ChatSelfHosted(ChatOpenAI):
@@ -157,7 +157,12 @@ def self_hosted_class():
         Reasoning: the server returns the model's thinking as
         `reasoning_content`, which ChatOpenAI drops. Keep it on the message
         (same key ChatOpenRouter uses, so a thread can switch between the two)
-        and send it back on later calls, as the chat template expects.
+        for the logs, but never send it back. Bonsai can only resume a prompt
+        from saved checkpoints, so thinking that is dropped later (as standard
+        practice does at each new user message) changes the middle of the
+        prompt and forces a re-read. Never sending it keeps every prompt
+        append-only. In a 12-06 replay of 30 real calls, sending none read
+        ~1/3 fewer tokens, wrote ~1/3 fewer, and chose as well as sending all.
 
         System messages: Qwen-family templates (Bonsai's included) refuse a
         system message anywhere but first. Each turn adds a few (time, roadmap,
@@ -171,9 +176,6 @@ def self_hosted_class():
             out = payload.get("messages")
             if out is None or len(out) != len(messages):
                 return payload  # not the chat-completions shape we know
-            for msg, d in zip(messages, out):
-                if isinstance(msg, AIMessage) and (r := msg.additional_kwargs.get("reasoning_content")):
-                    d["reasoning_content"] = r
             payload["messages"] = _fix_system_messages(out, messages, SystemMessage)
             return payload
 
