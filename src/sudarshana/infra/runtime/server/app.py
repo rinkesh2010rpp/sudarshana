@@ -120,7 +120,12 @@ def _deferrer(jobs: queue.Queue, job: tuple, chat: WebChat | None = None):
                 chat.turn_queued()
             jobs.put(again)
 
-        threading.Timer(wait_s + 1, put).start()
+        timer = threading.Timer(wait_s + 1, put)
+        # Like the worker and hourly threads: stopping the server must not
+        # wait out a pending re-check (up to 15 min). It is dropped instead;
+        # the owner already saw "answering in about N min" and can resend.
+        timer.daemon = True
+        timer.start()
 
     return defer
 
