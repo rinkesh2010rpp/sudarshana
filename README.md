@@ -87,7 +87,7 @@ Cron 0 * * * *  ──► hourly_trigger ──spawn──► hourly_checkin ─
 | Memory | `/data/memory/state.md` and the knowledge `index.md` are reloaded into the system message on every turn. |
 | Skills | `/data/skills/` is rescanned on every turn. |
 | Todos | `write_todos` (`TodoListMiddleware`). |
-| Summarization | Compacts the thread at ~70K tokens and keeps the last ~8K. The model profile is capped at 128K input. |
+| Summarization | Compacts the thread and keeps the last ~8K. On OpenRouter alone: at ~70K, profile capped at 128K input. On the self-hosted server: at 60% of `LLM_CONTEXT_TOKENS`, capped at 90%. |
 | Checkpointer | `SqliteSaver`, one thread (`sudarshana`), one checkpoint per turn. The messages are a LangGraph delta channel: each checkpoint stores the new messages, and every 50 updates one stores a full copy. The live file is on the container's disk. After every turn, crashed or not, it deletes checkpoints older than the newest full copy (checked against LangGraph's own rebuild, undone if that would change the history) and replaces `/data/checkpoints.db` with one rename. A crashed turn's reply tells the owner what broke. |
 | Subagent | The general-purpose `task` subagent, declared with its own summarization, todos and tool screen. |
 | Tools | File tools plus `execute`, `search_web` (DuckDuckGo via `ddgs`), `inbox_review` / `inbox_set_status`, the A2A tools, and `broker_register` / `broker_request` for outside accounts through `credential-broker/`. |

@@ -51,13 +51,15 @@ def test_self_hosted_first_with_openrouter_fallback(env):
     assert type(m.summarizer()).__name__ == "RunnableWithFallbacks"
 
 
-def test_big_window_keeps_the_70k_summary_point(env):
+def test_summary_point_follows_a_big_window(env):
+    # No 70K ceiling on self-hosted: fewer summaries means fewer full re-reads.
     env.setenv("USE_SELF_HOSTED", "1")
-    env.setenv("LLM_CONTEXT_TOKENS", "262144")
+    env.setenv("LLM_CONTEXT_TOKENS", "131072")
     env.setenv("LLM_REASONING_EFFORT", "")
     m = models.build_models()
     assert m.fallbacks == []
-    assert m.summarize_at == 70_000
+    assert m.summarize_at == int(131_072 * 0.6)
+    assert m.max_input_tokens == int(131_072 * 0.9)
     assert m.primary.extra_body is None
 
 

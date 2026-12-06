@@ -22,8 +22,8 @@ from sudarshana.core.config import PROJECT_URL
 
 # Reasoning models spend max_tokens on thinking; 4096 ended runs empty.
 OPENROUTER_MAX_TOKENS = 32_768
-# Summarization compacts the thread here (keeping the last KEEP_TOKENS) when
-# the context is big enough to allow it.
+# Summarization compacts the thread here (keeping the last KEEP_TOKENS) on
+# OpenRouter alone. The self-hosted server uses 60% of its window instead.
 SUMMARIZE_AT_TOKENS = 70_000
 KEEP_TOKENS = 8_000
 
@@ -80,8 +80,10 @@ def build_models() -> Models:
         fallbacks=fallbacks,
         max_input_tokens=max_input,
         # 60% of the window leaves room for the next few tool results before
-        # deepagents' hard cap; 70K stays the ceiling for big windows.
-        summarize_at=min(SUMMARIZE_AT_TOKENS, int(context * 0.6)),
+        # deepagents' hard cap. No fixed ceiling: on Bonsai each summary forces
+        # a full re-read, so a bigger window means fewer of them. Keep the
+        # window within the OpenRouter fallback's (~163K for DeepSeek).
+        summarize_at=int(context * 0.6),
     )
 
 
