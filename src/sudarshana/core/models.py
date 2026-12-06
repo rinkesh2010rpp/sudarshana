@@ -28,9 +28,10 @@ SUMMARIZE_AT_TOKENS = 70_000
 KEEP_TOKENS = 8_000
 
 # The self-hosted server's context holds the prompt and the answer together, so
-# a smaller window takes a smaller answer cap. 8K covers a medium-effort reply
-# (~600 tokens typical, a few thousand when it writes a file).
-SELF_HOSTED_MAX_TOKENS = 8_192
+# a smaller window takes a smaller answer cap. The cap counts thinking too:
+# Bonsai at medium effort has thought past 8K on hard steps and returned no
+# answer at all, so 16K.
+SELF_HOSTED_MAX_TOKENS = 16_384
 SELF_HOSTED_CONTEXT_TOKENS = 65_536
 
 
