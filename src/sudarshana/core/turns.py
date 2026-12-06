@@ -5,6 +5,7 @@ these; the runtime only decides when.
 """
 import time
 
+from sudarshana.core import budget
 from sudarshana.core.agent import run_turn
 from sudarshana.core.prompt import HOURLY_TASK
 from sudarshana.integrations.a2a import _a2a_keep_alive
@@ -15,8 +16,16 @@ def hourly_turn(agent, deps) -> None:
     started = time.monotonic()
     print("[timing] hourly_checkin started")
 
-    turn_key = _status_turn_start(deps, "running-hourly")
+    # Before the budget check: a skipped hour must still keep the agent
+    # directory's entries alive.
     _a2a_keep_alive(deps.a2a_kv)
+    d = budget.check(deps, "hourly")
+    if d.action != "allow":
+        # Never waits (max wait 0): skip this hour, try again next hour.
+        budget.note(deps, "hourly", d, "skipped this hour")
+        deps.storage.commit()
+        return
+    turn_key = _status_turn_start(deps, "running-hourly")
     result = run_turn(agent, HOURLY_TASK, "hourly", turn_key)
     # Nobody sent this turn a message; its report goes to the owner.
     deps.owner_notifier.send(result.reply)

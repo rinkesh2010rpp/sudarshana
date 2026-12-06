@@ -52,7 +52,7 @@ def test_the_status_api_is_served_too(monkeypatch):
 def test_the_worker_runs_turns_in_order_and_survives_a_failure(monkeypatch):
     ran = []
 
-    def fake_telegram_turn(agent, deps, text, update_id):
+    def fake_telegram_turn(agent, deps, text, update_id, defer=None, attempt=0):
         if text == "boom":
             raise RuntimeError("turn failed")
         ran.append(text)
