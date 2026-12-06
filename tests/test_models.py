@@ -45,7 +45,7 @@ def test_self_hosted_first_with_openrouter_fallback(env):
     assert m.primary.profile["max_input_tokens"] == m.max_input_tokens
     assert m.fallbacks[0].profile["max_input_tokens"] == m.max_input_tokens
     assert m.summarize_at == int(65_536 * 0.6)
-    assert m.primary.max_tokens == 8_192
+    assert m.primary.max_tokens == 65_536 // 4  # capped by the small window
     assert m.primary.max_retries == 0
     assert m.primary.extra_body == {"chat_template_kwargs": {"reasoning_effort": "medium"}}
     assert type(m.summarizer()).__name__ == "RunnableWithFallbacks"
@@ -60,6 +60,7 @@ def test_summary_point_follows_a_big_window(env):
     assert m.fallbacks == []
     assert m.summarize_at == int(131_072 * 0.6)
     assert m.max_input_tokens == int(131_072 * 0.9)
+    assert m.primary.max_tokens == 16_384
     assert m.primary.extra_body is None
 
 
