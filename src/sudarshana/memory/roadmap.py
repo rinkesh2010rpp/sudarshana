@@ -38,6 +38,8 @@ def _locked(fn):
         with _LOCK:
             return fn(*args, **kwargs)
     return wrapper
+
+
 INITIATIVE_STATUSES = ("proposed", "active", "waiting", "blocked", "done", "declined")
 INITIATIVE_OPEN = ("proposed", "active", "waiting", "blocked")
 # Allowed moves. Closed states are final: reopening means a new initiative.
