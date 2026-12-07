@@ -15,12 +15,15 @@ STATUS_HISTORY_LIMIT = 50
 # The overview verdict covers 24 h, so 36 h of records is margin — and it is
 # the record count that costs, not the store size: every read of this Dict is
 # one gRPC message per entry (~8 ms warm), so 102 records made the panel's
-# verdict ~1 s and every turn's bookkeeping ~9 s. At ~1.2 turns/hour, 36 h is
-# ~44 records, which brings both down with no new code path and no new race.
-STATUS_RECORDS_TTL_SECONDS = 36 * 3600
+# verdict ~1 s and every turn's bookkeeping ~9 s. With the cron every 30 min
+# (2026-12-06) that is ~2.2 turns/hour, so 28 h (~62 records) keeps the 24 h
+# verdict whole with a little margin; 36 h would be ~80.
+STATUS_RECORDS_TTL_SECONDS = 28 * 3600
 # Belt-and-braces cap for a burst of turns, applied oldest-first by key after
 # the age prune. Never the primary rule: the panel needs 24 h, not N records.
-STATUS_RECORDS_KEEP = 60
+# Above a busy day's 24 h (48 scheduled turns plus messages), or it would cut
+# into the window the verdict reads.
+STATUS_RECORDS_KEEP = 90
 # An unclosed record older than this can't be a live turn — it's a zombie from a
 # turn that died before _status_turn_end, and must not be handed `current`.
 # This is the turn cap itself (the Modal class's timeout=1500), not a round 30 minutes: with

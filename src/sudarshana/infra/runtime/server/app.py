@@ -118,10 +118,10 @@ def run_worker(agent, deps, jobs: queue.Queue, chat: WebChat | None = None, a2a_
 
 
 def run_hourly(jobs: queue.Queue) -> None:
-    """Queue an hourly turn at the top of every hour, like the Modal cron."""
+    """Queue a scheduled turn on the hour and half hour, like the Modal cron."""
     while True:
         now = time.time()
-        time.sleep(3600 - now % 3600)
+        time.sleep(1800 - now % 1800)
         jobs.put(("hourly",))
 
 
