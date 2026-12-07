@@ -249,6 +249,17 @@ def test_the_turn_answers_the_task_and_tells_the_owner(turn_env):
     assert deps.storage.commits == 1
 
 
+def test_a_reset_notice_goes_to_the_owner_in_full(turn_env):
+    deps, kv, _, _, _ = turn_env
+    note = "the conversation history was unreadable and was reset; " + "x" * 400
+    deps.checkpoints = type("C", (), {"take_reset_note": lambda self: note})()
+    _working(kv, "t1")
+    a2a.a2a_turn(object(), deps, kv, "t1", "c", "hi", "x")
+    assert stores.read_task(kv, "t1").artifacts[0].parts[0].text == "the answer"
+    [update] = deps.owner_notifier.sent
+    assert update.endswith("\n\n[" + note + "]")
+
+
 def test_a_task_runs_once(turn_env):
     deps, kv, calls, _, _ = turn_env
     _working(kv, "t1")

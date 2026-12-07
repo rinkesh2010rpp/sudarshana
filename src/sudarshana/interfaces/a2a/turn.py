@@ -9,7 +9,7 @@ import time
 
 from a2a.types.a2a_pb2 import TaskState
 
-from sudarshana.core.agent import run_turn
+from sudarshana.core.agent import _take_reset_note, run_turn
 from sudarshana.core.config import OWNER_NAME
 from sudarshana.core.dedup import is_seen, mark_seen
 from sudarshana.interfaces.a2a.push import send_push
@@ -76,7 +76,8 @@ def a2a_turn(agent, deps, kv, task_id: str, context_id: str, text: str, caller: 
     turn_key = _status_turn_start(deps, "running-a2a")
     outcome, owner_note, final = "crashed", NOT_FINISHED, None
     try:
-        # Not owner-facing: a checkpoint-reset note waits for the owner's next reply.
+        # Not owner-facing: a checkpoint-reset note must not go to the caller.
+        # It is taken below and goes to the owner in the Telegram update.
         result = run_turn(agent, frame(text, caller, context_id), "a2a", turn_key, owner_facing=False)
         outcome = result.outcome
         # Write only if nobody canceled or failed it during the turn.
@@ -102,7 +103,9 @@ def a2a_turn(agent, deps, kv, task_id: str, context_id: str, text: str, caller: 
             except Exception as e:  # best effort
                 print(f"[a2a-turn] push failed: {e!r}")
         limit = 300 if outcome == "done" else 1500
-        deps.owner_notifier.send(f'🤝 A2A from {caller}: "{text[:200]}" → {owner_note[:limit]}')
+        # Never cut: the owner hears about a reset only once, here.
+        reset_note = _take_reset_note(deps.checkpoints)
+        deps.owner_notifier.send(f'🤝 A2A from {caller}: "{text[:200]}" → {owner_note[:limit]}{reset_note}')
         print(f"[timing] a2a turn finished in {time.monotonic() - started:.1f}s")
         _status_turn_end(deps, turn_key, outcome, "a2a turn finished")
         deps.storage.commit()

@@ -491,7 +491,8 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
     """Run one turn and return its reply. Sending the reply is the caller's
     job: the interface the message came in on answers on that interface.
     `owner_facing=False` (an A2A turn, whose reply goes to another agent)
-    leaves a checkpoint-reset note in the store for the owner's next reply."""
+    leaves a checkpoint-reset note in the store; the caller hands it to the
+    owner itself."""
     from langgraph.errors import GraphRecursionError
 
     # The turn this call belongs to, for report_status. An attribute on
