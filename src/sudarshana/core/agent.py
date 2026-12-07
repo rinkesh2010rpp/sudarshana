@@ -1,6 +1,5 @@
 """Building the agent and running one turn."""
 import os
-import time
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,14 +36,14 @@ from sudarshana.safety.tool_screen import (
 # tool calls and results too; deepagents' built-in SummarizationMiddleware
 # condenses the oldest part when it nears the context limit.
 #
-# Storage is a SQLite file (SqliteSaver, opened by deps.checkpoints.open()
-# in build_agent()). On Modal the live copy is on the container's disk;
-# run_turn saves it back to the Volume before each round of tool calls and
-# after every turn, crashed or not (infra/storage/sqlite/checkpoints.py says
-# why), so a turn killed at the timeout still leaves its work in the thread. Turns run
-# one at a time (max_containers=1), so only a redeploy can overlap two turns in two containers; then they race on the file: last commit
-# wins, and the other turn's exchange drops out of the thread. Acceptable for
-# one user.
+# Storage is a SQLite file on the Volume (SqliteSaver, opened by
+# deps.checkpoints.open() in build_agent()), written after every step, so a
+# turn killed at the timeout keeps what it did. run_turn's save() at turn
+# end trims it and keeps a backup that open() restores if the file is ever
+# torn (infra/storage/sqlite/checkpoints.py says why). Turns run one at a
+# time (max_containers=1), so only a redeploy can overlap two turns in two
+# containers; both then write the same file, which may tear it, and the
+# backup is the way back. Acceptable for one user.
 CHECKPOINT_DB_PATH = os.path.join(VOLUME_PATH, "checkpoints.db")
 CONVERSATION_THREAD = {"configurable": {"thread_id": "sudarshana"}}
 
@@ -532,7 +531,10 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
     # the store says so once, and the reply carries it to the owner.
     reset_note = _take_reset_note(checkpoints) if owner_facing else ""
     try:
-        result = _run_and_save_as_it_goes(agent, invoke_input, cfg)
+        # A checkpoint after every step, written before the next one starts,
+        # straight into the Volume file: a turn Modal kills at its timeout
+        # keeps every step it finished (see checkpoints.py).
+        result = agent.graph.invoke(invoke_input, config=cfg, durability="sync")
     except GraphRecursionError:
         # Don't let this crash the invocation — that sends nothing back.
         # Report and move on.
@@ -602,46 +604,10 @@ def _take_reset_note(checkpoints) -> str:
     return f"\n\n[{note}]" if note else ""
 
 
-def _run_and_save_as_it_goes(agent: Agent, invoke_input, cfg) -> dict:
-    """Run the graph, saving the thread to storage each time tools are about
-    to run. Returns the final state, like graph.invoke.
-
-    A turn that Modal kills at its timeout runs no except or finally: the
-    container goes, and its local copy of the thread with it. Until
-    2026-12-06 the thread was saved only at turn end, so four killed turns
-    in a row (16:00-18:25 PST) each started from the same 175 messages,
-    reran the same 25-minute gate and were killed again, with no reply.
-
-    A tool is where a turn waits longest, so the thread is saved just
-    before one runs: a killed turn then keeps everything up to the call
-    that never returned, and the next turn knows it was made.
-    "sync" durability writes each step's checkpoint before the next step
-    starts, so the copy saved here is complete; the trim in save() keeps
-    the file small.
-    """
-    storage = getattr(agent.deps, "storage", None)
-    result, saved_for = None, None
-    for state in agent.graph.stream(invoke_input, config=cfg, stream_mode="values", durability="sync"):
-        result = state
-        msgs = state.get("messages") or []
-        last = msgs[-1] if msgs else None
-        key = getattr(last, "id", None) or id(last)
-        if last is None or not getattr(last, "tool_calls", None) or key == saved_for:
-            continue
-        saved_for = key
-        start = time.monotonic()
-        if _save_thread(agent.deps.checkpoints) and storage is not None:
-            try:
-                storage.commit()
-            except Exception:  # noqa: BLE001 — a failed save must not end the turn
-                traceback.print_exc()
-        print(f"[timing] thread saved in {time.monotonic() - start:.1f}s")
-    return result
-
-
 def _save_thread(checkpoints) -> bool:
-    """Save the turn's thread before the caller's storage commit. False if
-    it failed; the last good save on the Volume is untouched either way."""
+    """At turn end: trim the thread and refresh its backup, before the
+    caller's storage commit. False if it failed; the thread itself is already
+    on the Volume (written per step) and the previous backup is untouched."""
     try:
         checkpoints.save()
         return True

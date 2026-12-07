@@ -16,7 +16,6 @@ went wrong.
 """
 import os
 import sqlite3
-from types import SimpleNamespace
 from typing import Annotated
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
@@ -55,9 +54,9 @@ def _journal_mode(path):
         con.close()
 
 
-def _store(tmp_path, name="local.db"):
+def _store(tmp_path):
     (tmp_path / "volume").mkdir(exist_ok=True)
-    return SqliteCheckpoints(str(tmp_path / "volume" / "checkpoints.db"), local_path=str(tmp_path / name))
+    return SqliteCheckpoints(str(tmp_path / "volume" / "checkpoints.db"))
 
 
 def _graph(saver, snapshot_frequency=3, pad=""):
@@ -98,15 +97,26 @@ def _head_is_a_note(store):
     return bool(cp_mod._counters(meta))
 
 
-def test_the_live_database_is_not_the_volume_file(tmp_path):
+def test_every_write_is_in_the_volume_file_at_once(tmp_path):
+    """No save() needed: a turn Modal kills at its timeout never reaches
+    one, and on 2026-12-06 four killed turns in a row were lost that way."""
+    store = _store(tmp_path)
+    kept = _put(store.open())
+    assert _ids(store.path) == [kept]
+    assert not os.path.exists(store.backup_path), "the backup is written by save() only"
+
+
+def test_save_replaces_the_backup_whole(tmp_path):
     store = _store(tmp_path)
     saver = store.open()
-    _put(saver)
-    # Nothing reaches the Volume until save().
-    assert not os.path.exists(store.path)
+    first = _put(saver)
     store.save()
-    assert len(_ids(store.path)) == 1
-    assert not os.path.exists(store.path + ".tmp")
+    assert _ids(store.backup_path) == [first]
+    second = _put(saver, "next turn")
+    assert second not in _ids(store.backup_path), "the backup is as of the last turn end"
+    store.save()
+    assert _ids(store.backup_path)[-1] == second
+    assert not os.path.exists(store.backup_path + ".tmp")
 
 
 def test_the_volume_file_is_not_written_in_wal_mode(tmp_path):
@@ -121,6 +131,7 @@ def test_the_volume_file_is_not_written_in_wal_mode(tmp_path):
     _put(store.open())
     store.save()
     assert _journal_mode(store.path) == "delete"
+    assert _journal_mode(store.backup_path) == "delete"
     assert not os.path.exists(store.path + "-wal")
     assert not os.path.exists(store.path + "-shm")
 
@@ -146,7 +157,7 @@ def test_a_new_container_rebuilds_the_conversation_from_the_trimmed_file(tmp_pat
         store.save()
     before = _messages(graph)
 
-    second = SqliteCheckpoints(store.path, local_path=str(tmp_path / "other.db"))
+    second = SqliteCheckpoints(store.path)
     assert _messages(_graph(second.open())) == before
 
 
@@ -196,11 +207,11 @@ def test_a_new_container_starts_from_the_saved_file(tmp_path):
     kept = _put(first.open())
     first.save()
 
-    second = SqliteCheckpoints(first.path, local_path=str(tmp_path / "other.db"))
+    second = SqliteCheckpoints(first.path)
     assert second.open().get_tuple(THREAD).checkpoint["id"] == kept
 
 
-def test_an_unreadable_volume_file_does_not_kill_the_next_start(tmp_path):
+def test_an_unreadable_file_without_a_backup_starts_empty(tmp_path):
     """The other half of 2026-11-30: the fix stops new corruption, but a file
     already broken (written before it, or by anything else) is unreadable and
     cannot be repaired by reading. open() runs inside the container's setup,
@@ -220,11 +231,40 @@ def test_an_unreadable_volume_file_does_not_kill_the_next_start(tmp_path):
     with open(os.path.join(os.path.dirname(store.path), aside[0]), "rb") as f:
         assert f.read(10) == b"this is no"
 
-    # And the empty thread saves back over the Volume file, so the next
-    # container opens a working one.
-    store.save()
-    third = SqliteCheckpoints(store.path, local_path=str(tmp_path / "third.db"))
+    # And the next container opens a working file.
+    third = SqliteCheckpoints(store.path)
     assert third.open().get_tuple(THREAD).checkpoint["id"] == kept
+
+
+def test_an_unreadable_file_is_restored_from_the_last_backup(tmp_path):
+    """Writing straight to the Volume risks a background commit landing
+    mid-write (2026-11-30). The backup from the last turn end is the way
+    back: only the turns since it are lost, not the whole history."""
+    store = _store(tmp_path)
+    saver = store.open()
+    kept = _put(saver, "finished turn")
+    store.save()
+    _put(saver, "the turn that tore the file")
+    store._conn.close()
+    with open(store.path, "r+b") as f:
+        f.seek(100)
+        f.write(bytes([0xFF]) * 4000)
+
+    again = SqliteCheckpoints(store.path)
+    assert again.open().get_tuple(THREAD).checkpoint["id"] == kept
+    note = again.take_reset_note()
+    assert "restored" in note and ".corrupt-" in note, note
+    assert [p for p in os.listdir(os.path.dirname(store.path)) if ".corrupt-" in p]
+
+
+def test_a_broken_backup_too_starts_empty(tmp_path):
+    store = _store(tmp_path)
+    for path in (store.path, store.backup_path):
+        with open(path, "wb") as f:
+            f.write(b"this is not a database" * 100)
+    saver = store.open()
+    assert saver.get_tuple(THREAD) is None
+    assert "reset" in store.take_reset_note()
 
 
 def test_a_locked_database_is_not_quarantined(tmp_path, monkeypatch):
@@ -241,12 +281,12 @@ def test_a_locked_database_is_not_quarantined(tmp_path, monkeypatch):
         sqlite_errorcode = sqlite3.SQLITE_BUSY
         sqlite_errorname = "SQLITE_BUSY"
 
-    def boom(self, conn):
+    def boom(self):
         raise _Locked("database is locked")
 
-    monkeypatch.setattr(SqliteCheckpoints, "_copy_volume_file", boom)
+    monkeypatch.setattr(SqliteCheckpoints, "_open", boom)
 
-    second = SqliteCheckpoints(store.path, local_path=str(tmp_path / "second.db"))
+    second = SqliteCheckpoints(store.path)
     try:
         second.open()
     except _Locked:
@@ -255,9 +295,9 @@ def test_a_locked_database_is_not_quarantined(tmp_path, monkeypatch):
         raise AssertionError("a locked database must not be swallowed")
 
     assert os.path.exists(store.path), "the healthy file was moved aside"
-    assert not [p for p in os.listdir(tmp_path) if ".corrupt-" in p]
+    assert not [p for p in os.listdir(os.path.dirname(store.path)) if ".corrupt-" in p]
     monkeypatch.undo()
-    third = SqliteCheckpoints(store.path, local_path=str(tmp_path / "third.db"))
+    third = SqliteCheckpoints(store.path)
     assert third.open().get_tuple(THREAD).checkpoint["id"] == kept
 
 
@@ -279,10 +319,10 @@ class _Graph:
     def __init__(self, raises=None):
         self.raises = raises
 
-    def stream(self, invoke_input, config=None, stream_mode=None, durability=None):
+    def invoke(self, invoke_input, config=None, durability=None):
         if self.raises:
             raise self.raises
-        yield {"messages": [_Msg("done for now")]}
+        return {"messages": [_Msg("done for now")]}
 
 
 class _Msg:
@@ -291,7 +331,7 @@ class _Msg:
         self.type = "ai"
 
 
-def _run(monkeypatch, graph, checkpoints, owner_facing=True, **deps):
+def _run(monkeypatch, graph, checkpoints, owner_facing=True):
     from types import SimpleNamespace
 
     from sudarshana.core import agent as agent_mod
@@ -300,13 +340,11 @@ def _run(monkeypatch, graph, checkpoints, owner_facing=True, **deps):
         monkeypatch.setattr(agent_mod, name, lambda *a: "")
     monkeypatch.setattr(agent_mod, "_roadmap_context", lambda: "roadmap")
     monkeypatch.setattr(agent_mod, "_maintain_knowledge", lambda: None)
-    from langchain_core.callbacks import BaseCallbackHandler
-
-    monkeypatch.setattr(agent_mod, "_build_call_logger", lambda trigger: BaseCallbackHandler())
-    monkeypatch.setattr(agent_mod, "_build_timing_handler", lambda: BaseCallbackHandler())
+    monkeypatch.setattr(agent_mod, "_build_call_logger", lambda trigger: None)
+    monkeypatch.setattr(agent_mod, "_build_timing_handler", lambda: None)
     monkeypatch.setattr(agent_mod, "_final_message", lambda msgs: msgs[-1].content)
     monkeypatch.setattr(agent_mod, "_format_blurb", lambda msgs: "")
-    a = SimpleNamespace(graph=graph, deps=SimpleNamespace(checkpoints=checkpoints, **deps), turn_key=None)
+    a = SimpleNamespace(graph=graph, deps=SimpleNamespace(checkpoints=checkpoints), turn_key=None)
     return agent_mod.run_turn(a, "hello", "hourly", "turn:1", owner_facing=owner_facing)
 
 
@@ -424,33 +462,36 @@ def test_a_failed_save_is_reported_not_raised(monkeypatch):
     assert "could not be saved" in result.reply
 
 
-def test_the_thread_is_on_the_volume_before_a_tool_runs(monkeypatch, tmp_path):
-    """A turn Modal kills at its timeout runs no except or finally, so a
-    save at turn end never happens. On 2026-12-06 four turns in a row were
-    killed mid-gate, each started from the same thread and reran the same
-    gate. The save before each tool call is what breaks that loop: while
-    the tool runs, the Volume already holds the call that started it."""
+def test_a_killed_turn_leaves_its_steps_in_the_volume_file(tmp_path):
+    """While a tool runs, the Volume file already holds the call that started
+    it, with no save() — the point where Modal killed four turns on
+    2026-12-06, each of which the next turn then knew nothing about."""
     from langchain_core.messages import ToolMessage
-
-    store = _store(tmp_path)
-    seen_from_volume = []
-
-    def model(state):
-        if any(isinstance(m, ToolMessage) for m in state["messages"]):
-            return {"messages": [AIMessage("gate finished", id="a2")]}
-        return {"messages": [AIMessage("", id="a1", tool_calls=[{"name": "gate", "args": {}, "id": "c1"}])]}
-
-    def tools(state):
-        # The turn would be killed here. Read what the Volume holds now.
-        fresh = SqliteCheckpoints(store.path, local_path=str(tmp_path / "reader.db"))
-        msgs = _graph(fresh.open()).get_state(THREAD).values.get("messages", [])
-        seen_from_volume.append([getattr(m, "tool_calls", None) and m.tool_calls[0]["id"] for m in msgs])
-        return {"messages": [ToolMessage("ok", tool_call_id="c1")]}
 
     from deepagents.graph import _messages_delta_reducer
 
+    store = _store(tmp_path)
+    seen = []
+
     class State(TypedDict):
         messages: Annotated[list[AnyMessage], DeltaChannel(_messages_delta_reducer, snapshot_frequency=3)]
+
+    def model(state):
+        if isinstance(state["messages"][-1], ToolMessage):
+            return {"messages": [AIMessage("gate finished")]}
+        return {"messages": [AIMessage("", tool_calls=[{"name": "gate", "args": {}, "id": "c1"}])]}
+
+    def tools(state):
+        # The turn would be killed here: read what a new container would get.
+        reader = sqlite3.connect(store.path)
+        try:
+            seen.append(reader.execute("select count(*) from checkpoints").fetchone()[0])
+        finally:
+            reader.close()
+        other = SqliteCheckpoints(store.path)
+        msgs = _graph(other.open()).get_state(THREAD).values["messages"]
+        seen.append(msgs[-1].tool_calls[0]["id"])
+        return {"messages": [ToolMessage("ok", tool_call_id="c1")]}
 
     g = StateGraph(State)
     g.add_node("model", model)
@@ -459,15 +500,6 @@ def test_the_thread_is_on_the_volume_before_a_tool_runs(monkeypatch, tmp_path):
     g.add_conditional_edges("model", lambda s: "tools" if s["messages"][-1].tool_calls else END)
     g.add_edge("tools", "model")
     graph = g.compile(checkpointer=store.open())
+    graph.invoke({"messages": [HumanMessage("run the gate")]}, config=THREAD, durability="sync")
 
-    commits = []
-    storage = SimpleNamespace(commit=lambda: commits.append("commit"))
-    monkeypatch.setattr("sudarshana.core.agent.CONVERSATION_THREAD", {"configurable": THREAD["configurable"]})
-    result = _run(monkeypatch, graph, store, storage=storage)
-
-    assert result.reply == "gate finished"
-    # One look, from inside the one tool run: the thread on the Volume ends
-    # with the call that started it (run_turn's own system and user
-    # messages come before it).
-    assert len(seen_from_volume) == 1 and seen_from_volume[0][-1] == "c1", seen_from_volume
-    assert commits == ["commit"], "one save before the one tool round"
+    assert seen[0] >= 2 and seen[1] == "c1", seen
