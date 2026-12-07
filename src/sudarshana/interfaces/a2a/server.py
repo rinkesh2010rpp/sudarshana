@@ -24,6 +24,7 @@ from a2a.types.a2a_pb2 import (
     TaskStatusUpdateEvent,
 )
 from a2a.utils import TransportProtocol
+from a2a.utils.errors import UnsupportedOperationError
 
 from sudarshana.interfaces.a2a.push import safe_push_url
 from sudarshana.interfaces.a2a.stores import (
@@ -158,13 +159,40 @@ class SudarshanaExecutor(AgentExecutor):
         )
 
 
+FOLLOW_UP_REFUSED = (
+    "Each message is its own task: send a follow-up as a new message "
+    "(no taskId) with the same contextId."
+)
+
+
+class NewTasksOnlyHandler(DefaultRequestHandler):
+    """The SDK's handler, refusing any message that names a task.
+
+    The SDK sends a message for a still-running task to the executor again,
+    already bound to that task: rejecting it there would mark the running
+    task rejected or failed. We never ask a caller for more input, so a
+    message has no reason to name a task; refuse it here, before it touches
+    any task."""
+
+    async def on_message_send(self, params, context):
+        if params.message.task_id:
+            raise UnsupportedOperationError(message=FOLLOW_UP_REFUSED)
+        return await super().on_message_send(params, context)
+
+    async def on_message_send_stream(self, params, context):
+        if params.message.task_id:
+            raise UnsupportedOperationError(message=FOLLOW_UP_REFUSED)
+        async for event in super().on_message_send_stream(params, context):
+            yield event
+
+
 def create_a2a_app(kv, spawn, public_url: str):
     """The front door as a FastAPI app. `kv` is the tasks KVStore; `spawn`
     starts the turn; `public_url` is where callers reach this app."""
     from fastapi import FastAPI
 
     card = build_card(public_url)
-    handler = DefaultRequestHandler(
+    handler = NewTasksOnlyHandler(
         agent_executor=SudarshanaExecutor(kv, spawn),
         task_store=KVTaskStore(kv),
         agent_card=card,

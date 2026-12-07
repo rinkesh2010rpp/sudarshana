@@ -88,6 +88,20 @@ def test_a_message_is_saved_then_handed_to_one_turn(front):
     assert got["status"]["state"] == "TASK_STATE_WORKING"
 
 
+def test_a_follow_up_naming_a_running_task_is_refused(front):
+    client, kv, spawned = front
+    first = _send(client, "first question")["result"]["task"]
+    follow = {"messageId": "m2", "role": "ROLE_USER", "taskId": first["id"],
+              "contextId": first["contextId"], "parts": [{"text": "and another thing"}]}
+    r = client.post("/", headers=H, json={"jsonrpc": "2.0", "id": 9, "method": "SendMessage",
+                                          "params": {"message": follow}}).json()
+    assert "error" in r and "new message" in r["error"]["message"]
+    assert len(spawned) == 1
+    task = stores.read_task(kv, first["id"])
+    assert task.status.state == TaskState.TASK_STATE_WORKING
+    assert [m.parts[0].text for m in task.history] == ["first question"]
+
+
 @pytest.mark.parametrize("text", ["   ", "x" * (server.A2A_MAX_TEXT + 1)])
 def test_empty_or_too_long_is_rejected_without_a_turn(front, text):
     client, _, spawned = front
@@ -205,7 +219,8 @@ def turn_env(monkeypatch):
     calls = []
     behaviour = {"outcome": "done", "during": None}
 
-    def fake_run_turn(agent, message, trigger, turn_key=None):
+    def fake_run_turn(agent, message, trigger, turn_key=None, owner_facing=True):
+        assert owner_facing is False, "an A2A reply must not carry the owner's reset note"
         calls.append((message, trigger))
         if behaviour["during"]:
             behaviour["during"]()

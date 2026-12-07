@@ -76,7 +76,8 @@ def a2a_turn(agent, deps, kv, task_id: str, context_id: str, text: str, caller: 
     turn_key = _status_turn_start(deps, "running-a2a")
     outcome, owner_note, final = "crashed", NOT_FINISHED, None
     try:
-        result = run_turn(agent, frame(text, caller, context_id), "a2a", turn_key)
+        # Not owner-facing: a checkpoint-reset note waits for the owner's next reply.
+        result = run_turn(agent, frame(text, caller, context_id), "a2a", turn_key, owner_facing=False)
         outcome = result.outcome
         # Write only if nobody canceled or failed it during the turn.
         current = read_task(kv, task_id)

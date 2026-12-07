@@ -486,9 +486,12 @@ def build_agent(deps) -> Agent:
     return agent
 
 
-def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = None) -> TurnResult:
+def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = None,
+             owner_facing: bool = True) -> TurnResult:
     """Run one turn and return its reply. Sending the reply is the caller's
-    job: the interface the message came in on answers on that interface."""
+    job: the interface the message came in on answers on that interface.
+    `owner_facing=False` (an A2A turn, whose reply goes to another agent)
+    leaves a checkpoint-reset note in the store for the owner's next reply."""
     from langgraph.errors import GraphRecursionError
 
     # The turn this call belongs to, for report_status. An attribute on
@@ -524,7 +527,7 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
     checkpoints = agent.deps.checkpoints
     # A reset leaves an empty thread, so this turn cannot know it happened:
     # the store says so once, and the reply carries it to the owner.
-    reset_note = _take_reset_note(checkpoints)
+    reset_note = _take_reset_note(checkpoints) if owner_facing else ""
     try:
         # Checkpoint once at turn end, not per step (~77 snapshots/turn);
         # we never resume mid-turn.

@@ -290,7 +290,7 @@ class _Msg:
         self.type = "ai"
 
 
-def _run(monkeypatch, graph, checkpoints):
+def _run(monkeypatch, graph, checkpoints, owner_facing=True):
     from types import SimpleNamespace
 
     from sudarshana.core import agent as agent_mod
@@ -304,7 +304,7 @@ def _run(monkeypatch, graph, checkpoints):
     monkeypatch.setattr(agent_mod, "_final_message", lambda msgs: msgs[-1].content)
     monkeypatch.setattr(agent_mod, "_format_blurb", lambda msgs: "")
     a = SimpleNamespace(graph=graph, deps=SimpleNamespace(checkpoints=checkpoints), turn_key=None)
-    return agent_mod.run_turn(a, "hello", "hourly", "turn:1")
+    return agent_mod.run_turn(a, "hello", "hourly", "turn:1", owner_facing=owner_facing)
 
 
 def test_a_reset_is_handed_out_once_then_forgotten(tmp_path):
@@ -348,6 +348,25 @@ def test_a_reset_is_told_in_the_next_reply(monkeypatch):
 
     second = _run(monkeypatch, _Graph(), cps)
     assert second.reply == "done for now", "the note must not be repeated"
+
+
+def test_a_reset_note_waits_for_a_reply_to_the_owner(monkeypatch):
+    """An A2A turn's reply goes to another agent. The note must not go with
+    it: it stays in the store for the owner's next reply."""
+    cps = _FakeCheckpoints()
+    kept = "the conversation history was unreadable and was reset"
+
+    def take_reset_note():
+        note, cps.reset = cps.reset, None
+        return note
+
+    cps.reset = kept
+    cps.take_reset_note = take_reset_note
+
+    to_agent = _run(monkeypatch, _Graph(), cps, owner_facing=False)
+    assert to_agent.reply == "done for now"
+    to_owner = _run(monkeypatch, _Graph(), cps)
+    assert to_owner.reply == "done for now\n\n[" + kept + "]"
 
 
 def test_a_good_turn_saves_its_thread(monkeypatch):
