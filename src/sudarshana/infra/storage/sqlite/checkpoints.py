@@ -1,29 +1,34 @@
 """CheckpointStore port on a SQLite file (LangGraph's SqliteSaver).
 
-The live database is a copy on the container's own disk, never the file on
-the Volume. open() copies the Volume file in; save() trims old checkpoints
-and puts the file back with one rename, after every turn, crashed or not.
+The live database is the file on the Volume. LangGraph writes a checkpoint
+after every step (durability="sync" in run_turn) and Modal commits the
+Volume in the background every few seconds, so a turn that Modal kills at
+its timeout still leaves its steps in the thread. Until 2026-12-06 the live
+file was a local copy saved only at turn end; killed turns then vanished
+from the thread, and with Bonsai's long turns that was most turns: on
+12-06 four in a row reran the same 25-minute gate and were killed again.
 
-Why: on 2026-11-30 a turn crashed (OpenRouter 402) while SQLite was writing
-straight into the Volume file, and the Volume was committed mid-write. The
-file was left pointing past its own end ("database disk image is malformed"),
-and every turn after it failed for two days. With the rename, a Volume commit
-sees either the old file or the new one, never half of one.
+The cost of writing straight to the Volume: a background commit can land
+mid-write and keep a torn file. That happened on 2026-11-30 (one write per
+turn then, many now). So save(), at the end of every turn, puts a copy of
+the file next to it (checkpoints.db.bak, replaced whole with one rename),
+and open() restores that copy when the live file is unreadable. A torn file
+then costs the turns since the last backup, not the whole history. A
+timeout is far more common than a torn file, which is the trade.
 
 The file was also 35 GB, because no checkpoint was ever deleted. Most are
 small: LangGraph stores the conversation (a "delta channel") as only the new
-messages per turn, plus, every so often, a full copy of the whole history.
-Loading the newest checkpoint starts from the nearest full copy and replays
-the notes after it, so "keep the newest few" would silently empty the
-history. save() keeps the newest checkpoint and every ancestor back to that
-full copy, deletes the rest, and hands the freed pages back (auto_vacuum).
-It asks LangGraph to rebuild the history before and after the delete, and
-undoes the delete if the two differ.
+messages per checkpoint, plus, every so often, a full copy of the whole
+history. Loading the newest checkpoint starts from the nearest full copy and
+replays the notes after it, so "keep the newest few" would silently empty
+the history. save() keeps the newest checkpoint and every ancestor back to
+that full copy, deletes the rest, and hands the freed pages back
+(auto_vacuum). It asks LangGraph to rebuild the history before and after
+the delete, and undoes the delete if the two differ.
 """
 import json
 import os
 import sqlite3
-import tempfile
 import time
 import traceback
 
@@ -34,69 +39,73 @@ import traceback
 _UNREADABLE = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 
 
+class _Corrupt(sqlite3.DatabaseError):
+    """quick_check found damage that opening the file did not trip over."""
+    sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+
+
+def _unreadable(exc: sqlite3.DatabaseError) -> bool:
+    code = getattr(exc, "sqlite_errorcode", None)
+    # An extended code keeps its primary one in the low byte
+    # (SQLITE_CORRUPT_VTAB = 267, for instance).
+    return code is not None and (code & 0xFF) in _UNREADABLE
+
+
 class SqliteCheckpoints:
-    def __init__(self, path: str, local_path: str | None = None):
-        self.path = path  # the durable copy, on the Volume
-        self.local_path = local_path or os.path.join(
-            tempfile.gettempdir(), f"sudarshana-checkpoints-{os.getpid()}.db"
-        )
+    def __init__(self, path: str, backup_path: str | None = None):
+        self.path = path  # the live file, on the Volume
+        self.backup_path = backup_path or path + ".bak"  # as of the last turn end
         self._conn = None
         self._saver = None
-        # Set when open() had to quarantine an unreadable file; run_turn
-        # takes it once and puts it in its reply (see take_reset_note).
+        # Set when open() found the file unreadable; run_turn takes it once
+        # and puts it in its reply (see take_reset_note).
         self.reset_note = None
 
     def open(self):
         """Open the conversation, and never let a corrupt file stop it.
 
-        The rename in save() means this build cannot commit half a file, but a
-        file written before that fix (or by anything else) can still be
-        unreadable. Reading it cannot repair it, and raising here happens
-        inside the container's setup: every later turn then dies before it
-        starts and nothing says why — the two silent days of 2026-11-30. So a
-        corrupt file is moved aside (kept, not deleted) and the thread starts
-        empty; losing the history is the small loss.
+        An unreadable file is moved aside (kept, not deleted) and the backup
+        from the last turn end takes its place; with no usable backup the
+        thread starts empty. Raising here instead would happen inside the
+        container's setup: every later turn would die before it starts and
+        nothing would say why — the two silent days of 2026-11-30.
 
-        Only corruption is quarantined. sqlite3.DatabaseError is also what a
-        locked database, a disk I/O failure or an unopenable path raise, and
-        moving a healthy file aside for one of those would lose a good
-        conversation for a passing glitch — so anything that is not
-        SQLITE_CORRUPT or SQLITE_NOTADB is re-raised as before.
+        Only corruption counts. sqlite3.DatabaseError is also what a locked
+        database, a disk I/O failure or an unopenable path raise, and moving
+        a healthy file aside for one of those would lose a good conversation
+        for a passing glitch — so anything else is re-raised.
         """
         try:
             return self._open()
         except sqlite3.DatabaseError as exc:
-            code = getattr(exc, "sqlite_errorcode", None)
-            # An extended code keeps its primary one in the low byte
-            # (SQLITE_CORRUPT_VTAB = 267, for instance).
-            if code is None or (code & 0xFF) not in _UNREADABLE:
+            if not _unreadable(exc):
                 raise
             traceback.print_exc()
-            if os.path.exists(self.path):
-                self._quarantine()
-            return self._open()
-
-    def _copy_volume_file(self, conn) -> None:
-        """Copy the Volume file into the local one.
-
-        The backup API, not a file copy: it reads a consistent snapshot. This
-        is the step that reads somebody else's bytes, so it is also the step
-        that raises when those bytes are unreadable.
-        """
-        src = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
-        try:
-            src.backup(conn)
-        finally:
-            src.close()
+        aside = self._quarantine(self.path)
+        if self._restore_backup():
+            try:
+                saver = self._open()
+            except sqlite3.DatabaseError as exc:
+                if not _unreadable(exc):
+                    raise
+                traceback.print_exc()
+                self._quarantine(self.path)
+            else:
+                self.reset_note = (
+                    "the conversation history was unreadable and was restored from the copy "
+                    f"saved at the end of the last finished turn; anything after that is lost. {aside}"
+                )
+                print(f"checkpoints: unreadable database; restored the backup. {aside}")
+                return saver
+        self.reset_note = f"the conversation history was unreadable and was reset; {aside}"
+        print(f"checkpoints: unreadable database and no usable backup; starting an empty thread. {aside}")
+        return self._open()
 
     def _open(self):
         from langgraph.checkpoint.sqlite import SqliteSaver
 
-        _remove(self.local_path)
-        conn = sqlite3.connect(self.local_path, check_same_thread=False)
+        conn = sqlite3.connect(self.path, check_same_thread=False)
         try:
-            if os.path.exists(self.path):
-                self._copy_volume_file(conn)
             # Takes effect only on a new file. An old file without it still gets
             # trimmed; it just never shrinks (VACUUM it once by hand).
             conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
@@ -105,72 +114,88 @@ class SqliteCheckpoints:
             # After setup(), never before: setup() turns WAL back on, silently
             # undoing this pragma. WAL keeps its index in shared memory (-wal and
             # -shm files beside the database), which means nothing across a
-            # container boundary, and save() hands the Volume a backup of whichever
-            # mode is in force here. Measured: mode is wal after setup() and delete
-            # once this line runs; the file written by save() then carries delete.
+            # container boundary.
             conn.execute("PRAGMA journal_mode=DELETE")
+            # A torn file can open fine and break only when a page is read,
+            # mid-turn. Find it here, where it can still be restored.
+            result = conn.execute("PRAGMA quick_check").fetchone()[0]
+            if result != "ok":
+                raise _Corrupt(f"quick_check: {result}")
         except BaseException:
             # Leave no half-built handle behind for a retry to trip over.
             conn.close()
-            _remove(self.local_path)
             raise
         self._conn = conn
         self._saver = checkpointer
         return checkpointer
 
-    def _quarantine(self) -> None:
-        """Move the unreadable Volume file aside, keeping it for inspection."""
-        aside = f"{self.path}.corrupt-{time.strftime('%Y%m%dT%H%M%S')}"
+    def _restore_backup(self) -> bool:
+        """Put the last turn-end copy in place of the live file. False when
+        there is none or it cannot be read."""
+        if not os.path.exists(self.backup_path):
+            return False
+        tmp = self.path + ".tmp"
+        _remove(tmp)
         try:
-            os.replace(self.path, aside)
+            src = sqlite3.connect(f"file:{self.backup_path}?mode=ro", uri=True)
+            dst = sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+        except sqlite3.DatabaseError:
+            traceback.print_exc()
+            _remove(tmp)
+            return False
+        os.replace(tmp, self.path)
+        return True
+
+    def _quarantine(self, path: str) -> str:
+        """Move an unreadable file aside, keeping it for inspection. Returns
+        a sentence saying where it went."""
+        aside = f"{path}.corrupt-{time.strftime('%Y%m%dT%H%M%S')}"
+        try:
+            os.replace(path, aside)
         except OSError:
             traceback.print_exc()
             # Nothing left to open: an empty database is better than a dead
             # container, and the traceback above says what was lost.
-            _remove(self.path)
-            aside = "(could not be renamed; removed)"
-        if aside.startswith("("):
-            self.reset_note = (
-                "the conversation history was unreadable and was reset; "
-                "nothing of the old file could be kept"
-            )
-        else:
-            self.reset_note = (
-                f"the conversation history was unreadable and was reset; "
-                f"the old file is kept at {aside}"
-            )
-        print(f"checkpoints: unreadable database {aside}; starting an empty thread")
+            _remove(path)
+            return "The broken file could not be renamed and was removed."
+        _remove(path)  # its -journal belongs to the broken file, not the next one
+        return f"The broken file is kept at {aside}."
 
     def take_reset_note(self) -> str | None:
         """The note from a reset, handed out once, then forgotten.
 
-        A reset leaves an empty thread, so the turn that follows cannot know
-        it happened — nobody is left to remember. The note has to travel
-        outside the conversation: run_turn takes it and adds it to its reply,
-        which reaches the owner on Telegram. Once taken it is cleared, so
-        later turns do not repeat it.
+        A reset leaves a thread that cannot know it happened — nobody is left
+        to remember. The note has to travel outside the conversation:
+        run_turn takes it and adds it to its reply, which reaches the owner on
+        Telegram. Once taken it is cleared, so later turns do not repeat it.
         """
         note, self.reset_note = self.reset_note, None
         return note
 
     def save(self) -> None:
-        """Trim old checkpoints and put the file back on the Volume in one
-        rename. The caller's storage commit then makes it durable. A failed
-        trim is logged and skipped: the file is saved untrimmed."""
+        """At turn end: trim old checkpoints, then replace the backup with a
+        copy of the live file in one rename, so a torn live file costs only
+        the turns since. A failed trim is logged and skipped: the file is
+        backed up untrimmed."""
         conn = self._conn
         try:
             _prune(self._saver, conn)
         except Exception:  # noqa: BLE001 — never lose a save over a trim
             traceback.print_exc()
-            conn.rollback()  # drop a half-done trim, keep the turn's own save
-        tmp = self.path + ".tmp"
+            conn.rollback()  # drop a half-done trim, keep the turn's own writes
+        tmp = self.backup_path + ".tmp"
         _remove(tmp)
         dst = sqlite3.connect(tmp)
         try:
             conn.backup(dst)
         finally:
             dst.close()
-        os.replace(tmp, self.path)
+        os.replace(tmp, self.backup_path)
 
 
 def _prune(saver, conn) -> int:
