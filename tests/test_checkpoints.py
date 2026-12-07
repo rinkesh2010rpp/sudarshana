@@ -16,6 +16,7 @@ went wrong.
 """
 import os
 import sqlite3
+from types import SimpleNamespace
 from typing import Annotated
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
@@ -278,10 +279,10 @@ class _Graph:
     def __init__(self, raises=None):
         self.raises = raises
 
-    def invoke(self, invoke_input, config=None, durability=None):
+    def stream(self, invoke_input, config=None, stream_mode=None, durability=None):
         if self.raises:
             raise self.raises
-        return {"messages": [_Msg("done for now")]}
+        yield {"messages": [_Msg("done for now")]}
 
 
 class _Msg:
@@ -290,7 +291,7 @@ class _Msg:
         self.type = "ai"
 
 
-def _run(monkeypatch, graph, checkpoints, owner_facing=True):
+def _run(monkeypatch, graph, checkpoints, owner_facing=True, **deps):
     from types import SimpleNamespace
 
     from sudarshana.core import agent as agent_mod
@@ -299,11 +300,13 @@ def _run(monkeypatch, graph, checkpoints, owner_facing=True):
         monkeypatch.setattr(agent_mod, name, lambda *a: "")
     monkeypatch.setattr(agent_mod, "_roadmap_context", lambda: "roadmap")
     monkeypatch.setattr(agent_mod, "_maintain_knowledge", lambda: None)
-    monkeypatch.setattr(agent_mod, "_build_call_logger", lambda trigger: None)
-    monkeypatch.setattr(agent_mod, "_build_timing_handler", lambda: None)
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    monkeypatch.setattr(agent_mod, "_build_call_logger", lambda trigger: BaseCallbackHandler())
+    monkeypatch.setattr(agent_mod, "_build_timing_handler", lambda: BaseCallbackHandler())
     monkeypatch.setattr(agent_mod, "_final_message", lambda msgs: msgs[-1].content)
     monkeypatch.setattr(agent_mod, "_format_blurb", lambda msgs: "")
-    a = SimpleNamespace(graph=graph, deps=SimpleNamespace(checkpoints=checkpoints), turn_key=None)
+    a = SimpleNamespace(graph=graph, deps=SimpleNamespace(checkpoints=checkpoints, **deps), turn_key=None)
     return agent_mod.run_turn(a, "hello", "hourly", "turn:1", owner_facing=owner_facing)
 
 
@@ -419,3 +422,52 @@ def test_a_failed_save_is_reported_not_raised(monkeypatch):
     assert result.outcome == CRASHED
     assert result.reply.startswith("done for now")
     assert "could not be saved" in result.reply
+
+
+def test_the_thread_is_on_the_volume_before_a_tool_runs(monkeypatch, tmp_path):
+    """A turn Modal kills at its timeout runs no except or finally, so a
+    save at turn end never happens. On 2026-12-06 four turns in a row were
+    killed mid-gate, each started from the same thread and reran the same
+    gate. The save before each tool call is what breaks that loop: while
+    the tool runs, the Volume already holds the call that started it."""
+    from langchain_core.messages import ToolMessage
+
+    store = _store(tmp_path)
+    seen_from_volume = []
+
+    def model(state):
+        if any(isinstance(m, ToolMessage) for m in state["messages"]):
+            return {"messages": [AIMessage("gate finished", id="a2")]}
+        return {"messages": [AIMessage("", id="a1", tool_calls=[{"name": "gate", "args": {}, "id": "c1"}])]}
+
+    def tools(state):
+        # The turn would be killed here. Read what the Volume holds now.
+        fresh = SqliteCheckpoints(store.path, local_path=str(tmp_path / "reader.db"))
+        msgs = _graph(fresh.open()).get_state(THREAD).values.get("messages", [])
+        seen_from_volume.append([getattr(m, "tool_calls", None) and m.tool_calls[0]["id"] for m in msgs])
+        return {"messages": [ToolMessage("ok", tool_call_id="c1")]}
+
+    from deepagents.graph import _messages_delta_reducer
+
+    class State(TypedDict):
+        messages: Annotated[list[AnyMessage], DeltaChannel(_messages_delta_reducer, snapshot_frequency=3)]
+
+    g = StateGraph(State)
+    g.add_node("model", model)
+    g.add_node("tools", tools)
+    g.add_edge(START, "model")
+    g.add_conditional_edges("model", lambda s: "tools" if s["messages"][-1].tool_calls else END)
+    g.add_edge("tools", "model")
+    graph = g.compile(checkpointer=store.open())
+
+    commits = []
+    storage = SimpleNamespace(commit=lambda: commits.append("commit"))
+    monkeypatch.setattr("sudarshana.core.agent.CONVERSATION_THREAD", {"configurable": THREAD["configurable"]})
+    result = _run(monkeypatch, graph, store, storage=storage)
+
+    assert result.reply == "gate finished"
+    # One look, from inside the one tool run: the thread on the Volume ends
+    # with the call that started it (run_turn's own system and user
+    # messages come before it).
+    assert len(seen_from_volume) == 1 and seen_from_volume[0][-1] == "c1", seen_from_volume
+    assert commits == ["commit"], "one save before the one tool round"
