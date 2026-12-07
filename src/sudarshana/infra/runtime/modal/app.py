@@ -268,7 +268,9 @@ def a2a_api():
     image=image,
     # spawn() returns once the call is queued, so a short timeout is enough.
     timeout=60,
-    schedule=modal.Cron("0 * * * *"),
+    # Every 30 minutes, not hourly (2026-12-06): the self-hosted GPU costs
+    # the same busy or idle, and a turn uses at most 25 of the 30.
+    schedule=modal.Cron("0,30 * * * *"),
 )
 def hourly_trigger():
     # Bare cron wrapper — schedule= isn't allowed on @modal.method().
