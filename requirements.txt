@@ -17,5 +17,7 @@ ddgs
 langgraph-checkpoint-sqlite
 # External A2A agents (pinned tag); it pins a2a-sdk.
 a2a-hotplug @ git+https://github.com/rinkesh2010rpp/a2a-hotplug@v0.1.1
+# Sudarshana as an A2A server (interfaces/a2a/). No pin: a2a-hotplug's pin decides.
+a2a-sdk[http-server]
 # Taster: prompt-injection screen for tool results (pinned tag).
 taster-ai[langchain] @ git+https://github.com/rinkesh2010rpp/taster-ai@v0.2.0.dev0

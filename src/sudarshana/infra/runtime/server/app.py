@@ -10,12 +10,14 @@ same agent, turns and interfaces on a single process.
 What replaces Modal:
 - Storage is a plain folder: /data, or SUDARSHANA_DATA. Commit/reload do nothing.
 - The conversation thread is SQLite in that folder, as on Modal.
-- The status, dedup and a2a stores live in memory: a restart forgets them.
+- The status, dedup and a2a stores live in memory: a restart forgets them
+  (A2A tasks included).
 - Turns run one at a time on one worker thread, the guarantee the Modal app
   gets from max_containers=1. The Telegram "run" dedup gate relies on it.
 - The hourly turn runs only with HOURLY=1 (off by default).
-- One HTTP server (127.0.0.1:PORT, default 8000) serves the owner's chat and
-  the status API (/api/status, /api/events).
+- One HTTP server (127.0.0.1:PORT, default 8000) serves the owner's chat,
+  the status API (/api/status, /api/events) and the A2A endpoint under /a2a/
+  (put a tunnel in front of it and set A2A_PUBLIC_URL to reach it from outside).
 - The owner's chat is CHANNEL: "webchat" (default) is a page at /chat in this
   machine's browser behind WEBCHAT_PASSWORD (reach it over an SSH tunnel);
   "telegram" serves POST /telegram for a bot's webhook (put a tunnel in front
@@ -38,6 +40,8 @@ from sudarshana.core.deps import Deps
 from sudarshana.core.turns import hourly_turn
 from sudarshana.infra.storage.local.stores import DictKV, LocalStorage
 from sudarshana.infra.storage.sqlite.checkpoints import SqliteCheckpoints
+from sudarshana.interfaces.a2a.server import create_a2a_app
+from sudarshana.interfaces.a2a.turn import a2a_turn
 from sudarshana.interfaces.http.status import create_status_app
 from sudarshana.interfaces.telegram.send import TelegramNotifier
 from sudarshana.interfaces.telegram.turn import telegram_turn
@@ -59,11 +63,16 @@ def make_deps(owner_notifier) -> Deps:
     )
 
 
-def create_app(deps, enqueue, chat: WebChat | None = None, password: str = "") -> FastAPI:
+def create_app(deps, enqueue, chat: WebChat | None = None, password: str = "",
+               a2a_kv=None, a2a_url: str = "") -> FastAPI:
     """The HTTP side. `enqueue(job)` hands a turn to the worker; nothing
     here runs the model, so a request is answered in milliseconds. With a
-    `chat`, the web chat is served; without one, the Telegram webhook."""
+    `chat`, the web chat is served; without one, the Telegram webhook. With
+    an `a2a_kv`, the A2A endpoint is served under /a2a/."""
     web = FastAPI(title="sudarshana-server")
+    if a2a_kv is not None:
+        web.mount("/a2a", create_a2a_app(
+            a2a_kv, lambda *job: enqueue(("a2a", *job)), a2a_url or "http://127.0.0.1:8000/a2a/"))
 
     if chat is not None:
         if not password:
@@ -86,7 +95,7 @@ def create_app(deps, enqueue, chat: WebChat | None = None, password: str = "") -
     return web
 
 
-def run_worker(agent, deps, jobs: queue.Queue, chat: WebChat | None = None) -> None:
+def run_worker(agent, deps, jobs: queue.Queue, chat: WebChat | None = None, a2a_kv=None) -> None:
     """Run queued turns one at a time, forever. A failed turn is logged and
     the worker carries on, as a failed Modal input does."""
     while True:
@@ -98,6 +107,8 @@ def run_worker(agent, deps, jobs: queue.Queue, chat: WebChat | None = None) -> N
                 telegram_turn(agent, deps, job[1], job[2])
             elif job[0] == "hourly":
                 hourly_turn(agent, deps)
+            elif job[0] == "a2a":
+                a2a_turn(agent, deps, a2a_kv, *job[1:])
             else:
                 print(f"[server] unknown job {job[0]!r}, skipped")
         except Exception:  # noqa: BLE001 — one bad turn must not stop the worker
@@ -128,7 +139,8 @@ def main() -> None:
     print(f"[server] workspace {VOLUME_PATH}; building the agent...")
     agent = build_agent(deps)
     jobs: queue.Queue = queue.Queue()
-    threading.Thread(target=run_worker, args=(agent, deps, jobs, chat), daemon=True, name="turns").start()
+    a2a_kv = DictKV()
+    threading.Thread(target=run_worker, args=(agent, deps, jobs, chat, a2a_kv), daemon=True, name="turns").start()
     if os.environ.get("HOURLY") == "1":
         threading.Thread(target=run_hourly, args=(jobs,), daemon=True, name="hourly").start()
         print("[server] hourly turn: on")
@@ -140,4 +152,6 @@ def main() -> None:
               " (password: WEBCHAT_PASSWORD)")
     else:
         print(f"[server] telegram: point the bot's webhook at <tunnel>/telegram (local port {port})")
-    uvicorn.run(create_app(deps, jobs.put, chat, password), host="127.0.0.1", port=port)
+    a2a_url = os.environ.get("A2A_PUBLIC_URL") or f"http://127.0.0.1:{port}/a2a/"
+    print(f"[server] a2a: agent card at {a2a_url}.well-known/agent-card.json")
+    uvicorn.run(create_app(deps, jobs.put, chat, password, a2a_kv, a2a_url), host="127.0.0.1", port=port)
