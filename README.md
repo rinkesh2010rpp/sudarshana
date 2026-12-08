@@ -2,9 +2,10 @@
 
 An autonomous agent that runs on [Modal](https://modal.com) (or on one ordinary
 machine, see the server runtime below).
-It wakes up every hour, works one step of its roadmap, writes a daily blog for
+It wakes up every 30 minutes, works one step of its roadmap, writes a daily blog for
 the public site ([sudarshana-gateway](https://github.com/rinkesh2010rpp/sudarshana-gateway)),
-and answers its owner on Telegram. It has an unsandboxed shell and git access to
+answers its owner on Telegram, and takes tasks from other AI agents over
+[A2A](https://a2a-protocol.org). It has an unsandboxed shell and git access to
 its own repos, and it keeps its memory as files on a persistent Volume.
 
 The code is the `sudarshana` package in [`src/sudarshana/`](src/sudarshana/); the Modal
@@ -37,14 +38,17 @@ To run without Modal, use the [server runtime](#run-a-copy-on-your-own-machine-s
 ## How it runs
 
 ```
-Telegram ──► telegram_webhook ──spawn──► process_message ─┐
-Cron 0 * * * *  ──► hourly_trigger ──spawn──► hourly_checkin ──┴─► run_turn ─► deep agent
-                                                                                 │
-                                                                  final message ──► Telegram
+Telegram ──► telegram_webhook ──spawn──► process_message ──┐
+Cron 0,30 * * * * ──► hourly_trigger ──spawn──► hourly_checkin ──┼─► run_turn ─► deep agent
+Other agent ──► a2a_api ──spawn──► a2a_message ─────────────┘                  │
+                                                       final message ──► Telegram, or the calling agent
 ```
 
-- **One container (`max_containers=1`) for the turns.** Telegram and hourly
-  turns queue, so two of them never write `state.md` or the day's log at the
+The scheduled turn kept its old name (`hourly_trigger`, `hourly_checkin`)
+when it moved to every 30 minutes.
+
+- **One container (`max_containers=1`) for the turns.** Telegram, scheduled
+  and A2A turns queue, so two of them never write `state.md` or the day's log at the
   same time. A turn can run for up to 1500 s.
 - **The webhook is not in that container.** `telegram_webhook` is its own
   function — no Volume, no model — so it acks in milliseconds even mid-turn.
@@ -67,7 +71,8 @@ Cron 0 * * * *  ──► hourly_trigger ──spawn──► hourly_checkin ─
   preempted and retried. Both started duplicate runs.
 - **Python delivers the reply, not a tool call.** `run_turn` returns the
   agent's final message and the caller always sends it: a Telegram turn back to
-  Telegram, an hourly turn to the owner's notifier (also Telegram). The full
+  Telegram, a scheduled turn to the owner's notifier (also Telegram), an A2A
+  turn to the agent that sent it. The full
   trace goes to the Modal logs.
 - **Only `TELEGRAM_ALLOWED_USER_ID` can talk to it.** Messages from anyone else
   are dropped without a reply. `/agents …` commands are handled inside
@@ -75,8 +80,8 @@ Cron 0 * * * *  ──► hourly_trigger ──spawn──► hourly_checkin ─
   behind `TELEGRAM_WEBHOOK_SECRET`: the webhook first rejects any request that
   doesn't carry Telegram's secret-token header, so a forged update (the URL and
   the id are both discoverable) never reaches the id check or the model.
-- **What the cycles do is set by prompt, not code:** `SYSTEM_PROMPT`,
-  `SYSTEM_PROMPT` and `HOURLY_TASK` in `core/prompt.py`.
+- **What the cycles do is set by prompt, not code:** `SYSTEM_PROMPT` and
+  `HOURLY_TASK` in `core/prompt.py`.
 
 ## The agent
 
@@ -88,10 +93,10 @@ Cron 0 * * * *  ──► hourly_trigger ──spawn──► hourly_checkin ─
 | Skills | `/data/skills/` is rescanned on every turn. |
 | Todos | `write_todos` (`TodoListMiddleware`). |
 | Summarization | Compacts the thread and keeps the last ~8K. On OpenRouter alone: at ~70K, profile capped at 128K input. On the self-hosted server: at 60% of `LLM_CONTEXT_TOKENS`, capped at 90%. |
-| Checkpointer | `SqliteSaver`, one thread (`sudarshana`), one checkpoint per turn. The messages are a LangGraph delta channel: each checkpoint stores the new messages, and every 50 updates one stores a full copy. The live file is on the container's disk. After every turn, crashed or not, it deletes checkpoints older than the newest full copy (checked against LangGraph's own rebuild, undone if that would change the history) and replaces `/data/checkpoints.db` with one rename. A crashed turn's reply tells the owner what broke. |
+| Checkpointer | `SqliteSaver`, one thread (`sudarshana`). The messages are a LangGraph delta channel: each checkpoint stores the new messages, and every 50 updates one stores a full copy. The live file is `/data/checkpoints.db` on the Volume, written after every step, so a turn killed at the timeout keeps what it did. At the end of every turn, crashed or not, it deletes checkpoints older than the newest full copy (checked against LangGraph's own rebuild, undone if that would change the history) and replaces the backup `/data/checkpoints.db.bak` with one rename. If the live file is ever torn, the next turn restores the backup and the owner is told. A crashed turn's reply tells the owner what broke. |
 | Subagent | The general-purpose `task` subagent, declared with its own summarization, todos and tool screen. |
 | Tools | File tools plus `execute`, `search_web` (DuckDuckGo via `ddgs`), `inbox_review` / `inbox_set_status`, the A2A tools, and `broker_register` / `broker_request` for outside accounts through `credential-broker/`. |
-| A2A | [a2a-hotplug](https://github.com/rinkesh2010rpp/a2a-hotplug) adds `add_agent` / `send_agent_task` / `check_agent_task`. Its store is the `sudarshana-a2a-agents` `modal.Dict`, kept alive by the hourly turn. |
+| A2A | [a2a-hotplug](https://github.com/rinkesh2010rpp/a2a-hotplug) adds `add_agent` / `send_agent_task` / `check_agent_task`. Its store is the `sudarshana-a2a-agents` `modal.Dict`, kept alive by the scheduled turn. |
 | Tool screen | [Taster](https://github.com/rinkesh2010rpp/taster-ai) checks tool results for prompt injection (Jev with a pattern-matching fallback) when `JEV_TOOL_SCREEN=1`. It enforces on `search_web`, network-touching `execute`, and A2A replies (fail-closed: `on_error: block`), and runs a free pattern scan on every other result in shadow. Scope: `TOOL_SCREEN_DEFAULT_SCOPE`, or override it with `JEV_TOOL_SCREEN_RULES` (JSON, same shape). The same switch checks every tool call against `TOOL_CONSTITUTION` (`CONSTITUTION_SCOPE`): enforced on calls to external agents, shadow on everything else — logged, flip `execute` to enforce after reviewing the logs. |
 
 Every turn also gets a fresh `Current time:` system message, plus the visitor
@@ -99,7 +104,7 @@ inbox intake when there is anything in it.
 
 ## Public endpoints
 
-Both are on the same Modal app, with CORS open so the gateway site can call them.
+All are on the same Modal app. `status-api` and `inbox-api` have CORS open to any site; `control-api` only to the gateway site.
 
 - **`status-api`**: `GET /api/status` and `GET /api/events`. A read-only view of
   the `sudarshana-status` `modal.Dict` (the current turn and recent turn
@@ -109,6 +114,15 @@ Both are on the same Modal app, with CORS open so the gateway site can call them
   until the agent approves it (`submitted`), then moves through `in_progress`
   to `completed`. `rejected` is a private end state. The data is stored in
   `/data/visitor-inbox.db`.
+- **`control-api`**: the owner's private control panel (`/control` on the
+  gateway site): a read-only view of the agent's own files, open only to
+  `CONTROL_OWNER_EMAIL`.
+- **`a2a`**: Sudarshana as an [A2A](https://a2a-protocol.org) agent. Its card
+  is at `/.well-known/agent-card.json`. Another agent's message becomes a turn
+  on the same thread as everything else; the reply goes back to that agent
+  (poll the task, or give a push-notification webhook), and the owner gets a
+  short Telegram update. Tasks are kept in the `sudarshana-a2a-tasks` Dict;
+  at most 5 can be waiting at once. The code is in `interfaces/a2a/`.
 
 ## What lives on the Volume (`sudarshana-files`, mounted at `/data`)
 
@@ -118,7 +132,7 @@ Both are on the same Modal app, with CORS open so the gateway site can call them
 | `memory/state.md`, `memory/decisions.md` | Where things stand right now, and the decisions log. |
 | `memory/knowledge/` | Compiled knowledge pages. The rules are in [`src/sudarshana/memory/schema.md`](src/sudarshana/memory/schema.md). Code regenerates `index.md` and `lint.md`. |
 | `skills/` | The skills library. |
-| `checkpoints.db` | The conversation thread. |
+| `checkpoints.db`, `checkpoints.db.bak` | The conversation thread, and its backup as of the last turn end. |
 | `llm-calls/` | One log entry for every model call. |
 | `tool-screen/`, `a2a-calls/` | Tool-screen verdicts and A2A call logs (JSONL). |
 | `visitor-inbox.db` | The visitor inbox. |
@@ -218,7 +232,7 @@ ssh -N -L 8000:127.0.0.1:8000 <the machine>
   2026-11-26 copy found it in the gateway's code and used it). The original
   reviews such items like any visitor's.
 - **Your OpenRouter credits.** A separate key with a small monthly limit is safer.
-- **Hourly turns only with `HOURLY=1`**; otherwise it spends only when you chat.
+- **Scheduled turns (every 30 minutes) only with `HOURLY=1`**; otherwise it spends only when you chat.
 
 ### Dependencies
 
