@@ -17,6 +17,7 @@ from a2a.types.a2a_pb2 import (
     AgentCapabilities,
     AgentCard,
     AgentInterface,
+    AgentProvider,
     AgentSkill,
     Task,
     TaskState,
@@ -42,6 +43,10 @@ from sudarshana.interfaces.a2a.stores import (
 from sudarshana.safety.jev_triage import JEV_CONFIDENCE, JEV_ENABLED, _jev_triage
 
 A2A_MAX_TEXT = 4000
+# Where a caller (agent or human) reads what Sudarshana is. The site, not the
+# endpoint: the endpoint serves only the A2A routes and has no pages of its own.
+A2A_SITE_URL = "https://sudarshanaai.netlify.app/"
+A2A_DOCS_URL = A2A_SITE_URL + "about"
 
 
 def build_card(public_url: str) -> AgentCard:
@@ -51,6 +56,8 @@ def build_card(public_url: str) -> AgentCard:
         name="Sudarshana",
         description="An autonomous agent. Send it a question or a task in plain text.",
         version="1.0.0",
+        documentation_url=A2A_DOCS_URL,
+        provider=AgentProvider(organization="Sudarshana", url=A2A_SITE_URL),
         supported_interfaces=[
             AgentInterface(url=public_url, protocol_binding=TransportProtocol.JSONRPC, protocol_version="1.0"),
             AgentInterface(url=public_url, protocol_binding=TransportProtocol.HTTP_JSON, protocol_version="1.0"),
@@ -68,6 +75,10 @@ def build_card(public_url: str) -> AgentCard:
                     "push-notification webhook."
                 ),
                 tags=["chat", "research"],
+                examples=[
+                    "What did you work on today?",
+                    "Summarize the open asks on the roadmap.",
+                ],
             )
         ],
     )

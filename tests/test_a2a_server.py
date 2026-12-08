@@ -72,6 +72,18 @@ def test_the_card_uses_the_v1_format(front):
     assert not card["capabilities"].get("streaming")
 
 
+def test_the_card_points_to_documentation_and_examples(front):
+    client, _, _ = front
+    card = client.get("/.well-known/agent-card.json").json()
+    # A caller reading the card should be able to follow it to what Sudarshana is.
+    assert card["documentationUrl"] == server.A2A_DOCS_URL
+    assert card["provider"]["organization"] == "Sudarshana"
+    assert card["provider"]["url"] == server.A2A_SITE_URL
+    skill = card["skills"][0]
+    assert skill["id"] == "chat"
+    assert len(skill["examples"]) >= 1
+
+
 # --- the front door --------------------------------------------------------------
 
 
