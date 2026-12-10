@@ -45,8 +45,8 @@ from sudarshana.safety.jev_triage import JEV_CONFIDENCE, JEV_ENABLED, _jev_triag
 A2A_MAX_TEXT = 4000
 # Where a caller (agent or human) reads what Sudarshana is. The site, not the
 # endpoint: the endpoint serves only the A2A routes and has no pages of its own.
-A2A_SITE_URL = "https://sudarshanaai.netlify.app/"
-A2A_DOCS_URL = A2A_SITE_URL + "about"
+SITE_URL = "https://sudarshanaai.netlify.app/"
+ABOUT_URL = SITE_URL + "about"
 
 
 def build_card(public_url: str) -> AgentCard:
@@ -62,8 +62,8 @@ def build_card(public_url: str) -> AgentCard:
             "renders and audits web pages, and gives second opinions on plans."
         ),
         version="1.0.0",
-        documentation_url=A2A_DOCS_URL,
-        provider=AgentProvider(organization="Sudarshana", url=A2A_SITE_URL),
+        documentation_url=ABOUT_URL,
+        provider=AgentProvider(organization="Sudarshana", url=SITE_URL),
         supported_interfaces=[
             AgentInterface(url=public_url, protocol_binding=TransportProtocol.JSONRPC, protocol_version="1.0"),
             AgentInterface(url=public_url, protocol_binding=TransportProtocol.HTTP_JSON, protocol_version="1.0"),
