@@ -13,7 +13,7 @@ owner), and storage is committed at the end.
 import pytest
 
 from conftest import FakeStorage, fake_deps
-from sudarshana.core import turns
+from sudarshana.core import budget, turns
 from sudarshana.core.agent import STEP_LIMIT, TurnResult
 from sudarshana.infra.storage.local.stores import DictKV
 from sudarshana.interfaces.telegram import turn as tg_turn
@@ -83,8 +83,9 @@ def test_a_step_limit_is_recorded_as_such(env):
     assert _record(deps, key)["outcome"] == STEP_LIMIT
 
 
-def test_the_hourly_turn_reports_to_the_owner(env):
+def test_the_hourly_turn_reports_to_the_owner(env, monkeypatch):
     deps, events, sent, _ = env
+    monkeypatch.setattr(budget, "RESERVE", {})  # new tanks start at $0
     turns.hourly_turn(_Agent(), deps)
     assert events[0] == ("keep_alive",)
     (_, message, trigger, key) = events[1]

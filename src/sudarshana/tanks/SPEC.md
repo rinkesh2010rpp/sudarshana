@@ -172,9 +172,9 @@ month.
 
 | Caller | Tank | max_wait_s | On throttle | On block |
 |---|---|---|---|---|
-| Hourly run | own | 0 | (cannot happen) | skip this hour, log "skipped: budget" |
+| Scheduled run (every 30 min) | own | 0 | (cannot happen) | skip this check-in, log it |
 | Owner Telegram / webchat | own | 900 | reply "answering in ~N min", wait, `check` again, run only on `allow` | reply "budget empty, try after HH:MM" |
-| Visitors / A2A (later) | public | 60 | wait, `check` again, run only on `allow` | "busy, try again later" |
+| A2A (and visitors later) | public | 0 | (cannot happen) | task REJECTED: "send the message again in about N min" |
 
 - **Cost source:** a LangChain callback, next to the llm-calls logger.
   It reads `response_metadata.cost` from each OpenRouter reply and
@@ -202,6 +202,24 @@ month.
 
 **Replay of 11-07..12-06 (real OpenRouter costs):** about $20 spent;
 2 hourly runs skipped, 0 owner messages delayed.
+
+**Reserve (2026-12-09).** Scheduled runs went from hourly to every 30 min on
+12-06, which that replay didn't cover. A scheduled run now starts only with at
+least **$0.20** in `own`; the owner's messages start at $0. The hookup
+(`core/budget.py` `RESERVE`) does this; the engine is unchanged. The same
+month replayed with every scheduled run doubled:
+
+| Reserve | Scheduled runs | Owner messages answered at once | Spend per 30 days |
+|---|---|---|---|
+| none | 911 of 1,234 | 31 of 72 | $23.4 |
+| $0.20 | 863 of 1,234 | 72 of 72 | $23.2 |
+
+New tanks start at $0, so the first scheduled run comes about 5.5 h after the
+first deploy.
+
+**A2A does not wait.** A 60 s wait refills only $0.0004, and a turn costs about
+$0.02, so a short throttle would almost never help. The caller is told when to
+send again instead.
 
 ## 9. Outside the package: the hard wall
 

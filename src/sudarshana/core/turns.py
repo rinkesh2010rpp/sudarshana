@@ -16,13 +16,13 @@ def hourly_turn(agent, deps) -> None:
     started = time.monotonic()
     print("[timing] hourly_checkin started")
 
-    # Before the budget check: a skipped hour must still keep the agent
+    # Before the budget check: a skipped turn must still keep the agent
     # directory's entries alive.
     _a2a_keep_alive(deps.a2a_kv)
     d = budget.check(deps, "hourly")
     if d.action != "allow":
-        # Never waits (max wait 0): skip this hour, try again next hour.
-        budget.note(deps, "hourly", d, "skipped this hour")
+        # Never waits (max wait 0): skip this one, the next is 30 min away.
+        budget.note(deps, "hourly", d, "skipped this check-in")
         deps.storage.commit()
         return
     turn_key = _status_turn_start(deps, "running-hourly")

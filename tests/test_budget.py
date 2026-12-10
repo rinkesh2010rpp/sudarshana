@@ -2,7 +2,7 @@
 is charged to its turn's tank, and a turn starts only when the tank allows.
 
 Why: the tanks keep spending under $50 in any 30 days (src/sudarshana/tanks/SPEC.md).
-That only works if every OpenRouter call is charged, a skipped hour or a
+That only works if every OpenRouter call is charged, a skipped check-in or a
 throttled message never runs the model, and a re-checked message isn't
 dropped as a Telegram duplicate.
 """
@@ -81,11 +81,41 @@ def test_the_hourly_turn_skips_when_the_tank_owes_but_keeps_a2a_alive(env):
     _owe(deps, 0.01)
     turns.hourly_turn(_Agent(), deps)
     assert ran == [("keep_alive",)] and sent == []
-    assert budget.overview("")["events"][-1]["what"] == "skipped this hour"
+    assert budget.overview("")["events"][-1]["what"] == "skipped this check-in"
+
+
+def _fill(deps, name, dollars):
+    tanks = budget.tanks_for(deps.storage.root)
+    tanks.levels()
+    states = tanks._store.load()
+    states[name].level = dollars
+    tanks._store.save(states)
+
+
+def test_a_scheduled_turn_leaves_the_reserve_for_the_owner(env):
+    deps, ran, sent, defer, _ = env
+    _fill(deps, "own", budget.RESERVE["hourly"] - 0.09)
+    d = budget.check(deps, "hourly")
+    assert d.action == "block"
+    assert d.wait_s == pytest.approx(0.09 / 0.90 * 86_400, rel=1e-3)
+    turns.hourly_turn(_Agent(), deps)
+    tg_turn.telegram_turn(_Agent(), deps, "hello", 7, defer=defer)
+    assert ran == [("keep_alive",), ("hello", "telegram")]
+
+
+def test_a2a_spends_from_the_public_tank_only(env):
+    deps = env[0]
+    _owe(deps, 0.50)
+    assert budget.check(deps, "a2a").action == "allow"
+    budget.build_charger(deps, "a2a").on_llm_end(_result(0.02))
+    assert budget.tanks_for("").levels()["public"] == pytest.approx(-0.02, abs=1e-6)
+    assert budget.tanks_for("").levels()["own"] == pytest.approx(-0.50, abs=1e-6)
+    assert budget.check(deps, "a2a").action == "block"
 
 
 def test_the_hourly_turn_runs_when_the_tank_allows(env):
     deps, ran, *_ = env
+    _fill(deps, "own", 0.50)
     turns.hourly_turn(_Agent(), deps)
     assert [r[1] for r in ran if len(r) == 2] == ["hourly"]
 

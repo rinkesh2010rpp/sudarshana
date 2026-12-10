@@ -36,13 +36,14 @@ from sudarshana.safety.tool_screen import (
 # tool calls and results too; deepagents' built-in SummarizationMiddleware
 # condenses the oldest part when it nears the context limit.
 #
-# Storage is a SQLite file (SqliteSaver, opened by deps.checkpoints.open()
-# in build_agent()). On Modal the live copy is on the container's disk;
-# run_turn saves it back to the Volume after every turn, crashed or not
-# (infra/storage/sqlite/checkpoints.py says why). Turns run
-# one at a time (max_containers=1), so only a redeploy can overlap two turns in two containers; then they race on the file: last commit
-# wins, and the other turn's exchange drops out of the thread. Acceptable for
-# one user.
+# Storage is a SQLite file on the Volume (SqliteSaver, opened by
+# deps.checkpoints.open() in build_agent()), written after every step, so a
+# turn killed at the timeout keeps what it did. run_turn's save() at turn
+# end trims it and keeps a backup that open() restores if the file is ever
+# torn (infra/storage/sqlite/checkpoints.py says why). Turns run one at a
+# time (max_containers=1), so only a redeploy can overlap two turns in two
+# containers; both then write the same file, which may tear it, and the
+# backup is the way back. Acceptable for one user.
 CHECKPOINT_DB_PATH = os.path.join(VOLUME_PATH, "checkpoints.db")
 CONVERSATION_THREAD = {"configurable": {"thread_id": "sudarshana"}}
 
@@ -486,9 +487,13 @@ def build_agent(deps) -> Agent:
     return agent
 
 
-def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = None) -> TurnResult:
+def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = None,
+             owner_facing: bool = True) -> TurnResult:
     """Run one turn and return its reply. Sending the reply is the caller's
-    job: the interface the message came in on answers on that interface."""
+    job: the interface the message came in on answers on that interface.
+    `owner_facing=False` (an A2A turn, whose reply goes to another agent)
+    leaves a checkpoint-reset note in the store; the caller hands it to the
+    owner itself."""
     from langgraph.errors import GraphRecursionError
 
     # The turn this call belongs to, for report_status. An attribute on
@@ -527,11 +532,12 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
     checkpoints = agent.deps.checkpoints
     # A reset leaves an empty thread, so this turn cannot know it happened:
     # the store says so once, and the reply carries it to the owner.
-    reset_note = _take_reset_note(checkpoints)
+    reset_note = _take_reset_note(checkpoints) if owner_facing else ""
     try:
-        # Checkpoint once at turn end, not per step (~77 snapshots/turn);
-        # we never resume mid-turn.
-        result = agent.graph.invoke(invoke_input, config=cfg, durability="exit")
+        # A checkpoint after every step, written before the next one starts,
+        # straight into the Volume file: a turn Modal kills at its timeout
+        # keeps every step it finished (see checkpoints.py).
+        result = agent.graph.invoke(invoke_input, config=cfg, durability="sync")
     except GraphRecursionError:
         # Don't let this crash the invocation — that sends nothing back.
         # Report and move on.
@@ -602,8 +608,9 @@ def _take_reset_note(checkpoints) -> str:
 
 
 def _save_thread(checkpoints) -> bool:
-    """Save the turn's thread before the caller's storage commit. False if
-    it failed; the last good save on the Volume is untouched either way."""
+    """At turn end: trim the thread and refresh its backup, before the
+    caller's storage commit. False if it failed; the thread itself is already
+    on the Volume (written per step) and the previous backup is untouched."""
     try:
         checkpoints.save()
         return True

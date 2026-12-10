@@ -24,8 +24,9 @@ notifier), and the full message trace is printed to the modal logs.
 External A2A agents (find, register, call at runtime) come from the
 a2a-hotplug package; the owner controls them with /agents in their chat.
 The web endpoints share the app: telegram-webhook (Telegram's door),
-status-api (read-only turn status), inbox-api (the visitor inbox) and
-control-api (`/control`). See README.md.
+status-api (read-only turn status), inbox-api (the visitor inbox),
+control-api (`/control`) and a2a (Sudarshana as an A2A agent: other agents'
+messages become turns, interfaces/a2a/). See README.md.
 
 This file is wiring only: Modal decorators, the image, and make_deps().
 The agent is built once per container in Sudarshana.setup() (build_agent
@@ -53,6 +54,9 @@ from sudarshana.infra.storage.modal.kv import modal_kv
 from sudarshana.infra.storage.modal.volume import ModalStorage, volume
 from sudarshana.infra.storage.sqlite.checkpoints import SqliteCheckpoints
 from sudarshana.integrations.a2a import A2A_DICT_NAME
+from sudarshana.interfaces.a2a.server import create_a2a_app
+from sudarshana.interfaces.a2a.stores import A2A_TASKS_DICT_NAME
+from sudarshana.interfaces.a2a.turn import a2a_turn
 from sudarshana.interfaces.http.control import create_control_app
 from sudarshana.interfaces.http.inbox import create_inbox_app
 from sudarshana.interfaces.http.status import create_status_app
@@ -122,6 +126,10 @@ class Sudarshana:
     @modal.method()
     def hourly_checkin(self):
         hourly_turn(self.agent, self.deps)
+
+    @modal.method()
+    def a2a_message(self, task_id: str, context_id: str, text: str, caller: str):
+        a2a_turn(self.agent, self.deps, modal_kv(A2A_TASKS_DICT_NAME), task_id, context_id, text, caller)
 
 
 # --- Telegram intake ---------------------------------------------------------
@@ -214,6 +222,52 @@ def control_api():
     return create_control_app(make_deps())
 
 
+# --- A2A intake --------------------------------------------------------------
+# Sudarshana as an A2A agent. Like the Telegram webhook, the front door lives
+# outside the Sudarshana class: no Volume, no model, answers in milliseconds,
+# and spawns the turn into the single Sudarshana container. Tasks, webhook
+# settings and pending markers are in the sudarshana-a2a-tasks Dict.
+A2A_LABEL = "a2a"
+# Where callers reach the front door; the agent card advertises it. Modal
+# prints the real URL on deploy: set A2A_PUBLIC_URL in .env if it differs.
+A2A_DEFAULT_URL = "https://rinkesh2010rpp--a2a.modal.run/"
+A2A_SECRET_KEYS = ("OPENROUTER_API_KEY", "JEV_INBOX_TRIAGE", "JEV_CONFIDENCE", "JEV_TIMEOUT_S", "A2A_PUBLIC_URL")
+
+
+def _a2a_secret() -> modal.Secret:
+    # Only what the front door needs (Jev triage and its own URL), not the
+    # whole .env: it is public. Same .env lookup as _control_secret.
+    if not modal.is_local():
+        return modal.Secret.from_dict({})
+    from dotenv import dotenv_values, find_dotenv
+
+    env = dotenv_values(find_dotenv(".env", usecwd=True))
+    return modal.Secret.from_dict({k: env[k] for k in A2A_SECRET_KEYS if env.get(k)})
+
+
+@app.function(
+    image=image,
+    secrets=[_a2a_secret()],
+    timeout=60,
+    # Unbounded, a burst would each spin up a full-image container.
+    max_containers=2,
+    scaledown_window=120,
+)
+# Handlers send blocking work to threads (stores, Jev), so one container can
+# serve several requests at once.
+@modal.concurrent(max_inputs=8)
+@modal.asgi_app(label=A2A_LABEL)
+def a2a_api():
+    """Sudarshana's A2A endpoint. The app is interfaces/a2a/server.py."""
+    import os
+
+    return create_a2a_app(
+        modal_kv(A2A_TASKS_DICT_NAME),
+        lambda task_id, context_id, text, caller: Sudarshana().a2a_message.spawn(task_id, context_id, text, caller),
+        os.environ.get("A2A_PUBLIC_URL") or A2A_DEFAULT_URL,
+    )
+
+
 @app.function(
     image=image,
     # The longest owner wait is 900 s (core/budget.py MAX_WAIT_S).
@@ -234,7 +288,9 @@ def budget_recheck(text: str, update_id: int | None, wait_s: float, attempt: int
     image=image,
     # spawn() returns once the call is queued, so a short timeout is enough.
     timeout=60,
-    schedule=modal.Cron("0 * * * *"),
+    # Every 30 minutes, not hourly (2026-12-06): the self-hosted GPU costs
+    # the same busy or idle, and a turn uses at most 25 of the 30.
+    schedule=modal.Cron("0,30 * * * *"),
 )
 def hourly_trigger():
     # Bare cron wrapper — schedule= isn't allowed on @modal.method().

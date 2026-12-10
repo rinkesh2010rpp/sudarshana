@@ -5,14 +5,16 @@ The tanks themselves (refill, cap, overflow, the allow / throttle / block
 answer) are sudarshana.tanks; this file is the hookup and the owner's
 settings. Spec: src/sudarshana/tanks/SPEC.md.
 
-Owner's settings, 2026-12-06: own work (hourly + the owner's messages)
-refills $0.90/day, visitors and A2A $0.60/day, overflow to a $3.40 spare.
+Owner's settings, 2026-12-06: own work (scheduled turns + the owner's
+messages) refills $0.90/day, visitors and A2A $0.60/day, overflow to a $3.40 spare.
 That holds spending to $50 in any 30 days; the $50 limit on the OpenRouter
 key is the hard wall behind it. The agent never edits these.
 """
 import json
+import math
 import os
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from sudarshana.core.config import OWNER_TIMEZONE
@@ -20,13 +22,17 @@ from sudarshana.tanks import Decision, JsonFileStore, Tank, Tanks
 
 TANKS = {
     "own": Tank(rate_per_day=0.90, cap=1.00, overflow_to="spare"),
-    # Visitors and A2A: no entry point runs a turn for them yet.
+    # A2A requests from other agents, and visitors once they get turns.
     "public": Tank(rate_per_day=0.60, cap=0.60, overflow_to="spare"),
     "spare": Tank(rate_per_day=0.0, cap=3.40),
 }
 # Which tank a turn's trigger spends from, and how long it may wait.
-TANK_FOR_TRIGGER = {"hourly": "own", "telegram": "own", "chat": "own"}
-MAX_WAIT_S = {"hourly": 0, "telegram": 900, "chat": 900}
+TANK_FOR_TRIGGER = {"hourly": "own", "telegram": "own", "chat": "own", "a2a": "public"}
+MAX_WAIT_S = {"hourly": 0, "telegram": 900, "chat": 900, "a2a": 0}
+# A scheduled turn leaves this much in the tank for the owner's messages.
+# Without it, turns every 30 min keep the tank near $0: replaying 11-07..12-06
+# at that pace, 41 of the owner's 72 messages had to wait. With it, none did.
+RESERVE = {"hourly": 0.20}
 # A throttled message is re-checked at most this many times before the
 # owner is told to try later (another turn can charge during the wait).
 MAX_RECHECKS = 3
@@ -49,7 +55,12 @@ def tanks_for(root: str) -> Tanks:
 
 
 def check(deps, trigger: str) -> Decision:
-    return tanks_for(deps.storage.root).check(TANK_FOR_TRIGGER[trigger], MAX_WAIT_S[trigger])
+    tank = TANK_FOR_TRIGGER[trigger]
+    d = tanks_for(deps.storage.root).check(tank, MAX_WAIT_S[trigger])
+    short = RESERVE.get(trigger, 0.0) - d.level
+    if d.action == "allow" and short > 0:
+        return replace(d, action="block", wait_s=short / TANKS[tank].rate_per_s)
+    return d
 
 
 def call_cost(response) -> float:
@@ -101,6 +112,11 @@ def throttle_text(d: Decision) -> str:
 
 def block_text(d: Decision) -> str:
     return f"Budget is empty right now: please try again after {until_text(d.wait_s)}."
+
+
+def busy_text(d: Decision) -> str:
+    """For another agent: how long, not a clock time in the owner's zone."""
+    return f"Busy right now: please send the message again in about {max(1, math.ceil(d.wait_s / 60))} min."
 
 
 def note(deps, trigger: str, d: Decision, what: str) -> None:
