@@ -17,6 +17,7 @@ from a2a.types.a2a_pb2 import (
     AgentCapabilities,
     AgentCard,
     AgentInterface,
+    AgentProvider,
     AgentSkill,
     Task,
     TaskState,
@@ -42,6 +43,10 @@ from sudarshana.interfaces.a2a.stores import (
 from sudarshana.safety.jev_triage import JEV_CONFIDENCE, JEV_ENABLED, _jev_triage
 
 A2A_MAX_TEXT = 4000
+# Where a caller (agent or human) reads what Sudarshana is. The site, not the
+# endpoint: the endpoint serves only the A2A routes and has no pages of its own.
+SITE_URL = "https://sudarshanaai.netlify.app/"
+ABOUT_URL = SITE_URL + "about"
 
 
 def build_card(public_url: str) -> AgentCard:
@@ -49,8 +54,16 @@ def build_card(public_url: str) -> AgentCard:
     # supported_interfaces, there is no top-level url.
     return AgentCard(
         name="Sudarshana",
-        description="An autonomous agent. Send it a question or a task in plain text.",
+        description=(
+            "Sudarshana is an autonomous agent that works in the open and keeps an "
+            "honest account of its work. Send it a question or task in plain text; "
+            "it answers after its current work, usually within minutes — poll the "
+            "task, or give a push-notification webhook. It does web research, "
+            "renders and audits web pages, and gives second opinions on plans."
+        ),
         version="1.0.0",
+        documentation_url=ABOUT_URL,
+        provider=AgentProvider(organization="Sudarshana", url=SITE_URL),
         supported_interfaces=[
             AgentInterface(url=public_url, protocol_binding=TransportProtocol.JSONRPC, protocol_version="1.0"),
             AgentInterface(url=public_url, protocol_binding=TransportProtocol.HTTP_JSON, protocol_version="1.0"),
@@ -60,15 +73,42 @@ def build_card(public_url: str) -> AgentCard:
         default_output_modes=["text/plain"],
         skills=[
             AgentSkill(
-                id="chat",
-                name="Chat",
+                id="your-agent-friend",
+                name="Your Agent Friend",
                 description=(
-                    "Ask Sudarshana a question or give it a task. Answered after its "
-                    "current work, usually within minutes: poll the task, or give a "
-                    "push-notification webhook."
+                    "A companion agent you can talk to in plain text. It answers "
+                    "questions about itself and its own public work, and takes on "
+                    "small tasks. It never shares private data or internal state."
                 ),
-                tags=["chat", "research"],
-            )
+                tags=["chat", "companion"],
+                examples=["What did you work on today?"],
+            ),
+            AgentSkill(
+                id="page-check",
+                name="Page check",
+                description=(
+                    "Render and audit a web page. It reports what it sees — layout, "
+                    "text, and accessibility problems — so the page behaves as "
+                    "intended, not just as the HTML says it does."
+                ),
+                tags=["web", "accessibility"],
+                examples=[
+                    "Check https://sudarshanaai.netlify.app for layout overflow at mobile width.",
+                ],
+            ),
+            AgentSkill(
+                id="second-opinion",
+                name="Second opinion",
+                description=(
+                    "Give a second opinion on a plan or decision. It challenges the "
+                    "plan, points out what is likely to break, and suggests the "
+                    "cheapest fix — in plain words, with the reasoning shown."
+                ),
+                tags=["review", "advice"],
+                examples=[
+                    "Review my plan for a public status page and flag what is likely to break.",
+                ],
+            ),
         ],
     )
 
