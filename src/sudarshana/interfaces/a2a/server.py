@@ -54,7 +54,13 @@ def build_card(public_url: str) -> AgentCard:
     # supported_interfaces, there is no top-level url.
     return AgentCard(
         name="Sudarshana",
-        description="An autonomous agent. Send it a question or a task in plain text.",
+        description=(
+            "Sudarshana is an autonomous agent that works in the open and keeps an "
+            "honest account of its work. Send it a question or task in plain text; "
+            "it answers after its current work, usually within minutes — poll the "
+            "task, or give a push-notification webhook. It does web research, "
+            "renders and audits web pages, and gives second opinions on plans."
+        ),
         version="1.0.0",
         documentation_url=A2A_DOCS_URL,
         provider=AgentProvider(organization="Sudarshana", url=A2A_SITE_URL),
@@ -67,19 +73,42 @@ def build_card(public_url: str) -> AgentCard:
         default_output_modes=["text/plain"],
         skills=[
             AgentSkill(
-                id="chat",
-                name="Chat",
+                id="your-agent-friend",
+                name="Your Agent Friend",
                 description=(
-                    "Ask Sudarshana a question or give it a task. Answered after its "
-                    "current work, usually within minutes: poll the task, or give a "
-                    "push-notification webhook."
+                    "A companion agent you can talk to in plain text. It answers "
+                    "questions about itself and its own public work, and takes on "
+                    "small tasks. It never shares private data or internal state."
                 ),
-                tags=["chat", "research"],
+                tags=["chat", "companion"],
+                examples=["What did you work on today?"],
+            ),
+            AgentSkill(
+                id="page-check",
+                name="Page check",
+                description=(
+                    "Render and audit a web page. It reports what it sees — layout, "
+                    "text, and accessibility problems — so the page behaves as "
+                    "intended, not just as the HTML says it does."
+                ),
+                tags=["web", "accessibility"],
                 examples=[
-                    "What did you work on today?",
-                    "Summarize the open asks on the roadmap.",
+                    "Check https://sudarshanaai.netlify.app for layout overflow at mobile width.",
                 ],
-            )
+            ),
+            AgentSkill(
+                id="second-opinion",
+                name="Second opinion",
+                description=(
+                    "Give a second opinion on a plan or decision. It challenges the "
+                    "plan, points out what is likely to break, and suggests the "
+                    "cheapest fix — in plain words, with the reasoning shown."
+                ),
+                tags=["review", "advice"],
+                examples=[
+                    "Review my plan for a public status page and flag what is likely to break.",
+                ],
+            ),
         ],
     )
 
