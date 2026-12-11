@@ -288,9 +288,9 @@ def budget_recheck(text: str, update_id: int | None, wait_s: float, attempt: int
     image=image,
     # spawn() returns once the call is queued, so a short timeout is enough.
     timeout=60,
-    # Every 30 minutes, not hourly (2026-12-06): the self-hosted GPU costs
-    # the same busy or idle, and a turn uses at most 25 of the 30.
-    schedule=modal.Cron("0,30 * * * *"),
+    # Hourly: on OpenRouter every turn costs money. It ran every 30 minutes
+    # only while the main model was a self-hosted GPU, paid for busy or idle.
+    schedule=modal.Cron("0 * * * *"),
 )
 def hourly_trigger():
     # Bare cron wrapper — schedule= isn't allowed on @modal.method().

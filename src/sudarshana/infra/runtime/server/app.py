@@ -142,10 +142,10 @@ def _deferrer(jobs: queue.Queue, job: tuple, chat: WebChat | None = None):
 
 
 def run_hourly(jobs: queue.Queue) -> None:
-    """Queue a scheduled turn on the hour and half hour, like the Modal cron."""
+    """Queue a scheduled turn at the top of every hour, like the Modal cron."""
     while True:
         now = time.time()
-        time.sleep(1800 - now % 1800)
+        time.sleep(3600 - now % 3600)
         jobs.put(("hourly",))
 
 
