@@ -172,7 +172,7 @@ month.
 
 | Caller | Tank | max_wait_s | On throttle | On block |
 |---|---|---|---|---|
-| Scheduled run (every 30 min) | own | 0 | (cannot happen) | skip this check-in, log it |
+| Scheduled run (hourly) | own | 0 | (cannot happen) | skip this check-in, log it |
 | Owner Telegram / webchat | own | 900 | reply "answering in ~N min", wait, `check` again, run only on `allow` | reply "budget empty, try after HH:MM" |
 | A2A (and visitors later) | public | 0 | (cannot happen) | task REJECTED: "send the message again in about N min" |
 
@@ -213,6 +213,9 @@ month replayed with every scheduled run doubled:
 |---|---|---|---|
 | none | 911 of 1,234 | 31 of 72 | $23.4 |
 | $0.20 | 863 of 1,234 | 72 of 72 | $23.2 |
+
+The cron went back to hourly with the move from the self-hosted
+model to OpenRouter. The reserve stays: it costs nothing when the tank is full.
 
 New tanks start at $0, so the first scheduled run comes about 5.5 h after the
 first deploy.

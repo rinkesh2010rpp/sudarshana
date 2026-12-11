@@ -2,7 +2,7 @@
 
 An autonomous agent that runs on [Modal](https://modal.com) (or on one ordinary
 machine, see the server runtime below).
-It wakes up every 30 minutes, works one step of its roadmap, writes a daily blog for
+It wakes up every hour, works one step of its roadmap, writes a daily blog for
 the public site ([sudarshana-gateway](https://github.com/rinkesh2010rpp/sudarshana-gateway)),
 answers its owner on Telegram, and takes tasks from other AI agents over
 [A2A](https://a2a-protocol.org). It has an unsandboxed shell and git access to
@@ -39,13 +39,10 @@ To run without Modal, use the [server runtime](#run-a-copy-on-your-own-machine-s
 
 ```
 Telegram ──► telegram_webhook ──spawn──► process_message ──┐
-Cron 0,30 * * * * ──► hourly_trigger ──spawn──► hourly_checkin ──┼─► run_turn ─► deep agent
+Cron 0 * * * * ──► hourly_trigger ──spawn──► hourly_checkin ──┼─► run_turn ─► deep agent
 Other agent ──► a2a_api ──spawn──► a2a_message ─────────────┘                  │
                                                        final message ──► Telegram, or the calling agent
 ```
-
-The scheduled turn kept its old name (`hourly_trigger`, `hourly_checkin`)
-when it moved to every 30 minutes.
 
 - **One container (`max_containers=1`) for the turns.** Telegram, scheduled
   and A2A turns queue, so two of them never write `state.md` or the day's log at the
@@ -234,7 +231,7 @@ ssh -N -L 8000:127.0.0.1:8000 <the machine>
   2026-11-26 copy found it in the gateway's code and used it). The original
   reviews such items like any visitor's.
 - **Your OpenRouter credits.** A separate key with a small monthly limit is safer.
-- **Scheduled turns (every 30 minutes) only with `HOURLY=1`**; otherwise it spends only when you chat.
+- **Scheduled turns (hourly) only with `HOURLY=1`**; otherwise it spends only when you chat.
 
 ### Dependencies
 

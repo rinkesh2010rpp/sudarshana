@@ -30,8 +30,8 @@ TANKS = {
 TANK_FOR_TRIGGER = {"hourly": "own", "telegram": "own", "chat": "own", "a2a": "public"}
 MAX_WAIT_S = {"hourly": 0, "telegram": 900, "chat": 900, "a2a": 0}
 # A scheduled turn leaves this much in the tank for the owner's messages.
-# Without it, turns every 30 min keep the tank near $0: replaying 11-07..12-06
-# at that pace, 41 of the owner's 72 messages had to wait. With it, none did.
+# Without it, frequent turns keep the tank near $0: replaying 11-07..12-06 at
+# one every 30 min, 41 of the owner's 72 messages had to wait. With it, none did.
 RESERVE = {"hourly": 0.20}
 # A throttled message is re-checked at most this many times before the
 # owner is told to try later (another turn can charge during the wait).
