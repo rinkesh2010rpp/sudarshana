@@ -713,6 +713,18 @@ def create_control_app(deps):
             # current. run=None when no run has reported. None when the records
             # couldn't be read.
             "report": None if records_err else _overview_report(recs),
+            # Spend tanks: {levels, tanks: {rate_per_day, cap}, events: the
+            # latest skips/throttles/blocks}. None before the first turn has
+            # created them; budget_error says why when they can't be read.
+            **_budget(),
         }
+
+    def _budget() -> dict:
+        from sudarshana.core import budget
+
+        try:
+            return {"budget": budget.overview(deps.storage.root), "budget_error": None}
+        except Exception as e:  # noqa: BLE001
+            return {"budget": None, "budget_error": f"can't read the budget: {type(e).__name__}"}
 
     return web_app

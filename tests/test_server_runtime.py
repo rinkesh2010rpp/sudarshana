@@ -52,7 +52,7 @@ def test_the_status_api_is_served_too(monkeypatch):
 def test_the_worker_runs_turns_in_order_and_survives_a_failure(monkeypatch):
     ran = []
 
-    def fake_telegram_turn(agent, deps, text, update_id):
+    def fake_telegram_turn(agent, deps, text, update_id, defer=None, attempt=0):
         if text == "boom":
             raise RuntimeError("turn failed")
         ran.append(text)
@@ -67,3 +67,20 @@ def test_the_worker_runs_turns_in_order_and_survives_a_failure(monkeypatch):
     threading.Thread(target=server.run_worker, args=(object(), None, jobs), daemon=True).start()
     jobs.join()
     assert ran == ["a", "hourly", "b"]
+
+
+def test_a_budget_recheck_timer_never_holds_up_shutdown(monkeypatch):
+    # A non-daemon timer would keep the process alive for up to 15 min
+    # after Ctrl+C while a throttled message waits to come back.
+    started = []
+
+    class _Timer:
+        def __init__(self, wait, fn):
+            self.daemon = False
+
+        def start(self):
+            started.append(self.daemon)
+
+    monkeypatch.setattr(server.threading, "Timer", _Timer)
+    server._deferrer(queue.Queue(), ("telegram", "hi", 1))(600, 1)
+    assert started == [True]

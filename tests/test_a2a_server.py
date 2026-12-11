@@ -304,6 +304,23 @@ def test_a_cancel_during_the_turn_wins(turn_env):
     assert "dropped: task was canceled" in deps.owner_notifier.sent[0]
 
 
+def test_an_empty_public_tank_refuses_the_task_without_a_turn(turn_env):
+    from sudarshana.core import budget
+
+    deps, kv, calls, _, pushed = turn_env
+    _working(kv, "t1")
+    budget.tanks_for(deps.storage.root).charge("public", 0.0199)  # 47.8 min at $0.60/day
+    a2a.a2a_turn(object(), deps, kv, "t1", "c", "hi", "x")
+    assert calls == []
+    task = stores.read_task(kv, "t1")
+    assert task.status.state == TaskState.TASK_STATE_REJECTED
+    assert "again in about 48 min" in task.status.message.parts[0].text
+    assert kv.get("pending:t1") is None
+    assert pushed == [(TaskState.TASK_STATE_REJECTED, 0)]
+    assert deps.owner_notifier.sent == []
+    assert budget.overview("")["events"][-1]["trigger"] == "a2a"
+
+
 def test_a_crash_report_goes_to_the_owner_not_the_caller(turn_env):
     deps, kv, _, behaviour, _ = turn_env
     _working(kv, "t1")

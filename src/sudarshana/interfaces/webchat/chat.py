@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import HTMLResponse
 
+from sudarshana.core import budget
 from sudarshana.core.agent import run_turn
 from sudarshana.integrations.a2a import _agents_command
 from sudarshana.memory.status import _status_turn_end, _status_turn_start
@@ -81,13 +82,27 @@ class WebChatNotifier:
         self.chat.add("sudarshana", text)
 
 
-def chat_turn(agent, deps, chat: WebChat, text: str) -> None:
+def chat_turn(agent, deps, chat: WebChat, text: str, defer=None, attempt: int = 0) -> None:
     """One turn for a chat message: the steps around run_turn.
 
-    No dedup gate: the page sends each message once, it never resends."""
+    No dedup gate: the page sends each message once, it never resends.
+    `defer(wait_s, attempt)` brings the message back after a budget
+    throttle, as in telegram_turn."""
     try:
         if text.strip().lower().split()[:1] == ["/agents"]:
             chat.add("sudarshana", _agents_command(agent.a2a, text))
+            return
+        d = budget.check(deps, "chat")
+        if d.action != "allow":
+            if d.action == "throttle" and defer is not None and attempt < budget.MAX_RECHECKS:
+                if attempt == 0:
+                    chat.add("sudarshana", budget.throttle_text(d))
+                budget.note(deps, "chat", d, f"re-check {attempt + 1} in {d.wait_s:.0f}s")
+                defer(d.wait_s, attempt + 1)
+            else:
+                chat.add("sudarshana", budget.block_text(d))
+                budget.note(deps, "chat", d, "told to try later")
+            deps.storage.commit()
             return
         started = time.monotonic()
         print(f"[timing] chat turn started: {text[:200]!r}")

@@ -97,6 +97,7 @@ when it moved to every 30 minutes.
 | Subagent | The general-purpose `task` subagent, declared with its own summarization, todos and tool screen. |
 | Tools | File tools plus `execute`, `search_web` (DuckDuckGo via `ddgs`), `inbox_review` / `inbox_set_status`, the A2A tools, and `broker_register` / `broker_request` for outside accounts through `credential-broker/`. |
 | A2A | [a2a-hotplug](https://github.com/rinkesh2010rpp/a2a-hotplug) adds `add_agent` / `send_agent_task` / `check_agent_task`. Its store is the `sudarshana-a2a-agents` `modal.Dict`, kept alive by the scheduled turn. |
+| Spend budget | `core/budget.py` on the `tanks` module (`src/sudarshana/tanks/`, kept free of Sudarshana imports so it can move to its own repo). Each tank refills continuously and pours anything over its cap into the next: `own` (scheduled turns and the owner's messages) $0.90/day, cap $1; `public` (A2A requests; visitors later) $0.60/day, cap $0.60; both overflow into `spare`, cap $3.40. That holds spending to $50 in any 30 days. Every model call's OpenRouter cost is charged to its turn's tank, and the Volume is committed right away. A turn starts only while its tank is at or above $0. A scheduled turn needs $0.20 in it, so there is always some left for the owner's messages; below that it skips. An A2A request over budget is rejected with how long to wait. An owner message whose wait is at most 15 min gets "answering in about N min" and comes back after the wait (Modal: `budget_recheck`, a small container of its own); a longer wait gets "try again after HH:MM". Self-hosted calls cost nothing. The hard wall behind this is the $50 limit on the OpenRouter key. |
 | Tool screen | [Taster](https://github.com/rinkesh2010rpp/taster-ai) checks tool results for prompt injection (Jev with a pattern-matching fallback) when `JEV_TOOL_SCREEN=1`. It enforces on `search_web`, network-touching `execute`, and A2A replies (fail-closed: `on_error: block`), and runs a free pattern scan on every other result in shadow. Scope: `TOOL_SCREEN_DEFAULT_SCOPE`, or override it with `JEV_TOOL_SCREEN_RULES` (JSON, same shape). The same switch checks every tool call against `TOOL_CONSTITUTION` (`CONSTITUTION_SCOPE`): enforced on calls to external agents, shadow on everything else — logged, flip `execute` to enforce after reviewing the logs. |
 
 Every turn also gets a fresh `Current time:` system message, plus the visitor
@@ -136,6 +137,7 @@ All are on the same Modal app. `status-api` and `inbox-api` have CORS open to an
 | `llm-calls/` | One log entry for every model call. |
 | `tool-screen/`, `a2a-calls/` | Tool-screen verdicts and A2A call logs (JSONL). |
 | `visitor-inbox.db` | The visitor inbox. |
+| `budget/tanks.json`, `budget/events.jsonl` | The spend tanks' balances, and the latest skips, throttles and blocks (shown on `/control`). |
 | `sudarshana/`, `sudarshana-gateway/` | The agent's working checkouts of its repos. |
 
 ## Configuration

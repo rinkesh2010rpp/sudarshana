@@ -525,7 +525,10 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
         ]
     }
     # The step cap catches a looping run; the timeout is the real backstop.
-    cfg = {"callbacks": [_build_timing_handler(), _build_call_logger(trigger)], "recursion_limit": RECURSION_LIMIT, **CONVERSATION_THREAD}
+    # The charger takes each call's real cost from the turn's spend tank.
+    from sudarshana.core.budget import build_charger
+    cfg = {"callbacks": [_build_timing_handler(), _build_call_logger(trigger), build_charger(agent.deps, trigger)],
+           "recursion_limit": RECURSION_LIMIT, **CONVERSATION_THREAD}
     checkpoints = agent.deps.checkpoints
     # A reset leaves an empty thread, so this turn cannot know it happened:
     # the store says so once, and the reply carries it to the owner.

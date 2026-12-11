@@ -64,3 +64,14 @@ def fake_deps(kv, storage=None, owner_notifier=None):
         a2a_kv=kv("sudarshana-a2a-agents"),
         owner_notifier=owner_notifier or FakeNotifier(),
     )
+
+
+@pytest.fixture(autouse=True)
+def _budget_in_tmp(tmp_path, monkeypatch):
+    """Every turn now checks and charges the spend tanks under the storage
+    root, and fake storage roots are "" (the working directory). Run each
+    test in its own folder, with no engine cached from another test."""
+    from sudarshana.core import budget
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(budget, "_TANKS", {})

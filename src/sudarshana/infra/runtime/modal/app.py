@@ -116,8 +116,12 @@ class Sudarshana:
         self.agent = build_agent(self.deps)
 
     @modal.method()
-    def process_message(self, text: str, update_id: int | None = None):
-        telegram_turn(self.agent, self.deps, text, update_id)
+    def process_message(self, text: str, update_id: int | None = None, attempt: int = 0):
+        telegram_turn(
+            self.agent, self.deps, text, update_id,
+            defer=lambda wait_s, n: budget_recheck.spawn(text, update_id, wait_s, n),
+            attempt=attempt,
+        )
 
     @modal.method()
     def hourly_checkin(self):
@@ -262,6 +266,22 @@ def a2a_api():
         lambda task_id, context_id, text, caller: Sudarshana().a2a_message.spawn(task_id, context_id, text, caller),
         os.environ.get("A2A_PUBLIC_URL") or A2A_DEFAULT_URL,
     )
+
+
+@app.function(
+    image=image,
+    # The longest owner wait is 900 s (core/budget.py MAX_WAIT_S).
+    timeout=1200,
+)
+def budget_recheck(text: str, update_id: int | None, wait_s: float, attempt: int):
+    """Bring a budget-throttled message back after its wait. Waits here, in
+    a small container of its own, never in the turn container: that one is
+    the only one (max_containers=1), so sleeping there would hold up every
+    other turn."""
+    import time
+
+    time.sleep(max(0.0, wait_s) + 5)
+    Sudarshana().process_message.spawn(text, update_id, attempt)
 
 
 @app.function(

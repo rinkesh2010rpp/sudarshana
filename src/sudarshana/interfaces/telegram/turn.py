@@ -5,7 +5,9 @@ the single Sudarshana container guarantees that), so the "run" dedup gate
 below is the real guarantee against a message running twice.
 """
 import time
+from typing import Callable
 
+from sudarshana.core import budget
 from sudarshana.core.agent import run_turn
 from sudarshana.integrations.a2a import _agents_command
 from sudarshana.interfaces.telegram.send import TelegramNotifier
@@ -13,13 +15,25 @@ from sudarshana.interfaces.telegram.webhook import _telegram_record, _telegram_s
 from sudarshana.memory.status import _status_turn_end, _status_turn_start
 
 
-def telegram_turn(agent, deps, text: str, update_id: int | None = None) -> None:
+def telegram_turn(
+    agent,
+    deps,
+    text: str,
+    update_id: int | None = None,
+    defer: Callable[[float, int], None] | None = None,
+    attempt: int = 0,
+) -> None:
+    """`defer(wait_s, attempt)` asks the runtime to call this again for the
+    same message after wait_s (the budget said "throttle"); `attempt` counts
+    those re-checks. Without `defer`, a throttle is answered as a block."""
     # Second dedup gate (the webhook holds the first). Turns run one at a
     # time, so two copies of one update cannot both pass here — not even the
     # pair that races past the webhook's claim. That serialisation is why
     # this gate is the real guarantee: read-then-write here cannot interleave
     # with another copy.
-    if update_id is not None:
+    # A budget re-check is the same message coming back on purpose: it was
+    # recorded on its first pass, so the gate would drop it.
+    if update_id is not None and attempt == 0:
         if _telegram_seen(deps.claims_kv, update_id, "run"):
             print(f"[telegram] duplicate update_id {update_id} — no turn started")
             return
@@ -31,6 +45,21 @@ def telegram_turn(agent, deps, text: str, update_id: int | None = None) -> None:
     # The owner's external-agent controls run here, never through the model.
     if text.strip().lower().split()[:1] == ["/agents"]:
         TelegramNotifier().send(_agents_command(agent.a2a, text))
+        return
+
+    # Spend budget: a re-check runs only on "allow", never on a wait that
+    # merely passed (another turn may have charged meanwhile).
+    d = budget.check(deps, "telegram")
+    if d.action != "allow":
+        if d.action == "throttle" and defer is not None and attempt < budget.MAX_RECHECKS:
+            if attempt == 0:
+                TelegramNotifier().send(budget.throttle_text(d))
+            budget.note(deps, "telegram", d, f"re-check {attempt + 1} in {d.wait_s:.0f}s")
+            defer(d.wait_s, attempt + 1)
+        else:
+            TelegramNotifier().send(budget.block_text(d))
+            budget.note(deps, "telegram", d, "told to try later")
+        deps.storage.commit()
         return
 
     started = time.monotonic()

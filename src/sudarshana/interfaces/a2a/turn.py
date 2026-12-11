@@ -9,6 +9,7 @@ import time
 
 from a2a.types.a2a_pb2 import TaskState
 
+from sudarshana.core import budget
 from sudarshana.core.agent import _take_reset_note, run_turn
 from sudarshana.core.config import OWNER_NAME
 from sudarshana.core.dedup import is_seen, mark_seen
@@ -68,7 +69,18 @@ def a2a_turn(agent, deps, kv, task_id: str, context_id: str, text: str, caller: 
         print(f"[a2a-turn] task {task_id} is no longer working — skipped")
         return
 
-    # Budget check goes here (spend-tanks PR): allow / throttle / block.
+    # Spend budget: other agents share the public tank. No waiting and no
+    # re-check: the caller is told when to send again. The owner isn't
+    # messaged for each one; /control lists them.
+    d = budget.check(deps, "a2a")
+    if d.action != "allow":
+        refused = set_state(kv, task_id, TaskState.TASK_STATE_REJECTED, budget.busy_text(d))
+        clear_pending(kv, task_id)
+        budget.note(deps, "a2a", d, "told to send again later")
+        deps.storage.commit()
+        if refused is not None:
+            _push(kv, refused)
+        return
 
     mark_pending(kv, task_id)  # the stuck-task clock restarts from here
     started = time.monotonic()
@@ -98,10 +110,7 @@ def a2a_turn(agent, deps, kv, task_id: str, context_id: str, text: str, caller: 
     finally:
         clear_pending(kv, task_id)
         if final is not None:
-            try:
-                send_push(final, read_push_configs(kv, task_id))
-            except Exception as e:  # best effort
-                print(f"[a2a-turn] push failed: {e!r}")
+            _push(kv, final)
         limit = 300 if outcome == "done" else 1500
         # Never cut: the owner hears about a reset only once, here.
         reset_note = _take_reset_note(deps.checkpoints)
@@ -109,6 +118,13 @@ def a2a_turn(agent, deps, kv, task_id: str, context_id: str, text: str, caller: 
         print(f"[timing] a2a turn finished in {time.monotonic() - started:.1f}s")
         _status_turn_end(deps, turn_key, outcome, "a2a turn finished")
         deps.storage.commit()
+
+
+def _push(kv, task) -> None:
+    try:
+        send_push(task, read_push_configs(kv, task.id))
+    except Exception as e:  # noqa: BLE001 — best effort
+        print(f"[a2a-turn] push failed: {e!r}")
 
 
 def _state_name(task) -> str:

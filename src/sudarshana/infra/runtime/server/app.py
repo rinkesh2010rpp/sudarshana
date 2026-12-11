@@ -102,9 +102,9 @@ def run_worker(agent, deps, jobs: queue.Queue, chat: WebChat | None = None, a2a_
         job = jobs.get()
         try:
             if job[0] == "chat":
-                chat_turn(agent, deps, chat, job[1])
+                chat_turn(agent, deps, chat, job[1], _deferrer(jobs, job, chat), job[2] if len(job) > 2 else 0)
             elif job[0] == "telegram":
-                telegram_turn(agent, deps, job[1], job[2])
+                telegram_turn(agent, deps, job[1], job[2], _deferrer(jobs, job), job[3] if len(job) > 3 else 0)
             elif job[0] == "hourly":
                 hourly_turn(agent, deps)
             elif job[0] == "a2a":
@@ -115,6 +115,30 @@ def run_worker(agent, deps, jobs: queue.Queue, chat: WebChat | None = None, a2a_
             traceback.print_exc()
         finally:
             jobs.task_done()
+
+
+def _deferrer(jobs: queue.Queue, job: tuple, chat: WebChat | None = None):
+    """Budget re-check: put the same message back on the queue after the
+    wait, with the attempt count, like the Modal budget_recheck."""
+    def defer(wait_s: float, attempt: int) -> None:
+        if job[0] == "chat":
+            again = ("chat", job[1], attempt)
+        else:
+            again = ("telegram", job[1], job[2], attempt)
+
+        def put():
+            if chat is not None and job[0] == "chat":
+                chat.turn_queued()
+            jobs.put(again)
+
+        timer = threading.Timer(wait_s + 1, put)
+        # Like the worker and hourly threads: stopping the server must not
+        # wait out a pending re-check (up to 15 min). It is dropped instead;
+        # the owner already saw "answering in about N min" and can resend.
+        timer.daemon = True
+        timer.start()
+
+    return defer
 
 
 def run_hourly(jobs: queue.Queue) -> None:
