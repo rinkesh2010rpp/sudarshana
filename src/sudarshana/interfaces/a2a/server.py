@@ -4,6 +4,7 @@ never runs a turn, it hands each message to the Sudarshana container with
 `spawn(task_id, context_id, text, caller)`.
 """
 import asyncio
+import os
 
 from a2a.server.agent_execution import AgentExecutor
 from a2a.server.request_handlers import DefaultRequestHandler
@@ -43,13 +44,19 @@ from sudarshana.interfaces.a2a.stores import (
 from sudarshana.safety.jev_triage import JEV_CONFIDENCE, JEV_ENABLED, _jev_triage
 
 A2A_MAX_TEXT = 4000
-# Where a caller (agent or human) reads what Sudarshana is. The site, not the
-# endpoint: the endpoint serves only the A2A routes and has no pages of its own.
-SITE_URL = "https://sudarshanaai.netlify.app/"
-ABOUT_URL = SITE_URL + "about"
 
 
-def build_card(public_url: str) -> AgentCard:
+def build_card(public_url: str, site_url: str = "") -> AgentCard:
+    """`site_url` is the owner's public site (SITE_URL in .env): where a caller,
+    agent or human, reads what Sudarshana is. The site, not the endpoint: the
+    endpoint serves only the A2A routes and has no pages of its own. Without
+    it the card leaves out the documentation and provider links."""
+    site = site_url.strip().rstrip("/") + "/" if site_url.strip() else ""
+    links = (
+        {"documentation_url": site + "about", "provider": AgentProvider(organization="Sudarshana", url=site)}
+        if site
+        else {}
+    )
     # a2a-sdk 1.x uses the v1.0 card: the endpoint lives in
     # supported_interfaces, there is no top-level url.
     return AgentCard(
@@ -62,8 +69,7 @@ def build_card(public_url: str) -> AgentCard:
             "renders and audits web pages, and gives second opinions on plans."
         ),
         version="1.0.0",
-        documentation_url=ABOUT_URL,
-        provider=AgentProvider(organization="Sudarshana", url=SITE_URL),
+        **links,
         supported_interfaces=[
             AgentInterface(url=public_url, protocol_binding=TransportProtocol.JSONRPC, protocol_version="1.0"),
             AgentInterface(url=public_url, protocol_binding=TransportProtocol.HTTP_JSON, protocol_version="1.0"),
@@ -93,7 +99,7 @@ def build_card(public_url: str) -> AgentCard:
                 ),
                 tags=["web", "accessibility"],
                 examples=[
-                    "Check https://sudarshanaai.netlify.app for layout overflow at mobile width.",
+                    f"Check {site or 'https://example.com/'} for layout overflow at mobile width.",
                 ],
             ),
             AgentSkill(
@@ -226,12 +232,15 @@ class NewTasksOnlyHandler(DefaultRequestHandler):
             yield event
 
 
-def create_a2a_app(kv, spawn, public_url: str):
+def create_a2a_app(kv, spawn, public_url: str, site_url: str | None = None):
     """The front door as a FastAPI app. `kv` is the tasks KVStore; `spawn`
-    starts the turn; `public_url` is where callers reach this app."""
+    starts the turn; `public_url` is where callers reach this app; `site_url`
+    is the owner's public site, read from SITE_URL when not given."""
     from fastapi import FastAPI
 
-    card = build_card(public_url)
+    if site_url is None:
+        site_url = os.environ.get("SITE_URL", "")
+    card = build_card(public_url, site_url)
     handler = NewTasksOnlyHandler(
         agent_executor=SudarshanaExecutor(kv, spawn),
         task_store=KVTaskStore(kv),

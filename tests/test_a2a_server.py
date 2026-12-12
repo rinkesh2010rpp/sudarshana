@@ -72,17 +72,31 @@ def test_the_card_uses_the_v1_format(front):
     assert not card["capabilities"].get("streaming")
 
 
-def test_the_card_points_to_documentation_and_examples(front):
-    client, _, _ = front
-    card = client.get("/.well-known/agent-card.json").json()
+def test_the_card_points_to_documentation_and_examples():
+    app = server.create_a2a_app(DictKV(), lambda *a: None, "https://example.test/", "https://owner.example/")
+    card = TestClient(app).get("/.well-known/agent-card.json").json()
     # A caller reading the card should be able to follow it to what Sudarshana is.
-    assert card["documentationUrl"] == server.ABOUT_URL
+    assert card["documentationUrl"] == "https://owner.example/about"
     assert card["provider"]["organization"] == "Sudarshana"
-    assert card["provider"]["url"] == server.SITE_URL
+    assert card["provider"]["url"] == "https://owner.example/"
     # Three skills, each with at least one example.
     assert {s["id"] for s in card["skills"]} == {"your-agent-friend", "page-check", "second-opinion"}
     for skill in card["skills"]:
         assert len(skill["examples"]) >= 1
+
+
+def test_the_site_comes_from_site_url(monkeypatch):
+    # A copy links its own site, or none: no owner's address is built in.
+    monkeypatch.setenv("SITE_URL", "https://fork.example")
+    app = server.create_a2a_app(DictKV(), lambda *a: None, "https://example.test/")
+    card = TestClient(app).get("/.well-known/agent-card.json").json()
+    assert card["provider"]["url"] == "https://fork.example/"
+    monkeypatch.delenv("SITE_URL")
+    app = server.create_a2a_app(DictKV(), lambda *a: None, "https://example.test/")
+    card = TestClient(app).get("/.well-known/agent-card.json").json()
+    assert "documentationUrl" not in card
+    assert "provider" not in card
+    assert len(card["skills"]) == 3
 
 
 # --- the front door --------------------------------------------------------------
