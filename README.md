@@ -148,6 +148,8 @@ code reads these names:
 | `SOURCE_REPO`, `SITE_REPO` | The agent's own source and its public site, as `owner/name`; default to upstream |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_ID` | The bot, and the only user it answers |
 | `TELEGRAM_WEBHOOK_SECRET` | Shared secret proving a webhook request came from Telegram; forgeries are rejected before any work runs |
+| `A2A_PUBLIC_URL` | Where other agents reach the A2A endpoint, as advertised on its card. On Modal it defaults to the `a2a` function's own URL in your workspace; on the server runtime, to `http://127.0.0.1:<PORT>/a2a/` (set it to your tunnel's address) |
+| `SITE_URL` | Your public site. The A2A card links it as the provider and `<SITE_URL>about` as the documentation; unset, the card has neither link |
 | `USE_OPENROUTER`, `OPENROUTER_MODEL`, `OPENROUTER_API_KEY` | The production model. The key is also used by Jev. |
 | `USE_SELF_HOSTED`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | A self-hosted OpenAI-compatible server. `USE_SELF_HOSTED=1` makes it the main model, with OpenRouter as fallback when `USE_OPENROUTER=1` too. With neither flag it is used alone. `LLM_API_KEY` is withheld from the shell |
 | `LLM_CA_CERT` | The self-hosted server's certificate (PEM text), the only one trusted for it; unset uses the system list |

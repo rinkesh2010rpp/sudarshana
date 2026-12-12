@@ -228,10 +228,12 @@ def control_api():
 # and spawns the turn into the single Sudarshana container. Tasks, webhook
 # settings and pending markers are in the sudarshana-a2a-tasks Dict.
 A2A_LABEL = "a2a"
-# Where callers reach the front door; the agent card advertises it. Modal
-# prints the real URL on deploy: set A2A_PUBLIC_URL in .env if it differs.
-A2A_DEFAULT_URL = "https://rinkesh2010rpp--a2a.modal.run/"
-A2A_SECRET_KEYS = ("OPENROUTER_API_KEY", "JEV_INBOX_TRIAGE", "JEV_CONFIDENCE", "JEV_TIMEOUT_S", "A2A_PUBLIC_URL")
+# Where callers reach the front door; the agent card advertises it. It is
+# this function's own Modal URL (in your workspace), unless A2A_PUBLIC_URL in
+# .env says otherwise. SITE_URL is the owner's public site, linked from the card.
+A2A_SECRET_KEYS = (
+    "OPENROUTER_API_KEY", "JEV_INBOX_TRIAGE", "JEV_CONFIDENCE", "JEV_TIMEOUT_S", "A2A_PUBLIC_URL", "SITE_URL",
+)
 
 
 def _a2a_secret() -> modal.Secret:
@@ -261,10 +263,11 @@ def a2a_api():
     """Sudarshana's A2A endpoint. The app is interfaces/a2a/server.py."""
     import os
 
+    public_url = os.environ.get("A2A_PUBLIC_URL") or a2a_api.get_web_url()
     return create_a2a_app(
         modal_kv(A2A_TASKS_DICT_NAME),
         lambda task_id, context_id, text, caller: Sudarshana().a2a_message.spawn(task_id, context_id, text, caller),
-        os.environ.get("A2A_PUBLIC_URL") or A2A_DEFAULT_URL,
+        public_url.rstrip("/") + "/",
     )
 
 
