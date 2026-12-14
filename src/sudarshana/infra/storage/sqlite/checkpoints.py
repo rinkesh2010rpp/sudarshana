@@ -172,7 +172,8 @@ class SqliteCheckpoints:
         A reset leaves a thread that cannot know it happened — nobody is left
         to remember. The note has to travel outside the conversation:
         run_turn takes it and adds it to its reply, which reaches the owner on
-        Telegram. Once taken it is cleared, so later turns do not repeat it.
+        their chat channel (an A2A turn sends it to the owner instead). Once
+        taken it is cleared, so later turns do not repeat it.
         """
         note, self.reset_note = self.reset_note, None
         return note

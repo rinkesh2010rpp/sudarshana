@@ -1,4 +1,4 @@
-"""The ask list: ask_rinkesh / resolve_ask and the per-turn note.
+"""The ask list: ask_owner / resolve_ask and the per-turn note.
 
 Runs the real `sudarshana.memory.asks` helpers against a temp asks.json and a
 recording stand-in for the Telegram send. No network, no Modal.
@@ -231,7 +231,7 @@ def test_hand_written_asks_are_adopted_and_lapse(mod, sent):
 
 
 def test_every_write_is_committed_at_once(mod, sent):
-    """A turn that dies after ask_rinkesh never reaches its turn-end commit."""
+    """A turn that dies after ask_owner never reaches its turn-end commit."""
     ask_id = _ask(mod, sent)["id"]
     assert len(COMMITS) == 1 and ask_id in COMMITS[0]
     mod._ask_resolve(DEPS[0], ask_id, "yes", now=T0)

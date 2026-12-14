@@ -53,7 +53,7 @@ def _status_guard(fn):
 
 @_status_guard
 def _status_turn_start(deps, state: str) -> str:
-    """Record that a turn of `state` (running-telegram/hourly/chat) began.
+    """Record that a turn of `state` (running-telegram/hourly/chat/a2a) began.
 
     Writes a fresh immutable per-turn record (unique key -> safe under
     concurrent turns) and sets `current` + a fresh `current_trace`. Returns the
