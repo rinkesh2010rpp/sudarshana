@@ -354,7 +354,8 @@ def build_agent(deps) -> Agent:
                     blocked_on: str = "", reason: str = "") -> str:
         """Change a task. Status moves allowed: todo -> doing | dropped;
         doing -> todo | waiting (needs blocked_on=) | blocked (needs
-        reason=) | done | dropped; waiting/blocked -> doing | dropped.
+        reason=) | done | dropped; waiting -> doing | blocked | dropped;
+        blocked -> doing | dropped.
         Waiting needs blocked_on= (e.g. 'ask 3f2a'); move it back to
         doing yourself once that's settled. Only
         one task per initiative is 'doing', and only on an active

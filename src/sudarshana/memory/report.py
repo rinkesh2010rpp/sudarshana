@@ -12,7 +12,7 @@ from sudarshana.memory.status import _status_ts
 # the same record /control's overview already reads. A report therefore
 # always knows which run it came from, and a finished run with no report is
 # visible as exactly that. Turn records are private: the public status API
-# serves only `current` and `history`, never turn:* records.
+# serves only `current`, `history` and `current_trace`, never turn:* records.
 REPORT_TEXT_MAX = 400
 REPORT_LIST_MAX = 8
 

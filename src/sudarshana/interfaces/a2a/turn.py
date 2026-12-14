@@ -89,7 +89,7 @@ def a2a_turn(agent, deps, kv, task_id: str, context_id: str, text: str, caller: 
     outcome, owner_note, final = "crashed", NOT_FINISHED, None
     try:
         # Not owner-facing: a checkpoint-reset note must not go to the caller.
-        # It is taken below and goes to the owner in the Telegram update.
+        # It is taken below and goes to the owner in the owner's update.
         result = run_turn(agent, frame(text, caller, context_id), "a2a", turn_key, owner_facing=False)
         outcome = result.outcome
         # Write only if nobody canceled or failed it during the turn.

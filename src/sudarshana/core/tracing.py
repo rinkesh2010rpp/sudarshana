@@ -41,7 +41,7 @@ def _build_timing_handler():
 #   /data/llm-calls/<YYYY-MM-DD>/<HHMMSS>-<trigger>-<id>.jsonl.gz
 # Tool schemas are identical call-to-call and large, so each distinct set is
 # written once to /data/llm-calls/tools/<hash>.json and records carry the hash.
-# Committed by the turn's existing volume.commit().
+# Committed by the turn's existing storage commit (deps.storage.commit()).
 LLM_CALLS_DIR = os.path.join(VOLUME_PATH, "llm-calls")
 
 

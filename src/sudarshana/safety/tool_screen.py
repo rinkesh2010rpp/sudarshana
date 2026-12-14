@@ -27,7 +27,7 @@ TOOL_SCREEN_ENABLED = os.environ.get("JEV_TOOL_SCREEN", "0") == "1"
 TOOL_SCREEN_TIMEOUT_S = float(os.environ.get("JEV_TOOL_SCREEN_TIMEOUT_S", "5"))
 # One JSONL file per container per day (the Volume is last-commit-wins, so
 # two containers must never append to the same file). Committed by the turn's
-# existing volume.commit().
+# existing storage commit (deps.storage.commit()).
 TOOL_SCREEN_LOG_DIR = os.path.join(VOLUME_PATH, "tool-screen")
 
 # A Taster scope: only the tool_result stage, so tool calls aren't checked.

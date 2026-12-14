@@ -95,7 +95,7 @@ def handle_update(deps, payload: dict, secret_header: str, spawn) -> object:
     if not allowed_user_id:
         # Misconfiguration, not a bad update. Answer 5xx on purpose: a 200 here
         # would tell Telegram the update is delivered and every message would
-        # be discarded silently. This way they queue until the secret is fixed.
+        # be discarded silently. This way they queue until the ID is set.
         print("[telegram] TELEGRAM_ALLOWED_USER_ID is unset — refusing the update")
         from fastapi.responses import JSONResponse
 

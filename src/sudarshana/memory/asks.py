@@ -109,7 +109,7 @@ def _asks_load() -> list:
 def _asks_save(deps, asks: list) -> None:
     """Write atomically, so a crash mid-write can't leave /control a torn file,
     then commit the Volume at once. Waiting for the turn-end commit loses the
-    record if the turn dies after the Telegram message went out (timeout,
+    record if the turn dies after the message to the owner went out (timeout,
     crash): the owner has the ask, the panel never shows it, and the next turn asks
     again. Same reason _inbox_set_status commits mid-turn."""
     import json

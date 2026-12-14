@@ -498,9 +498,9 @@ def create_control_app(deps):
     #   recent_work -> the `## ` headings of the last two daily logs
     ASKS_FILE = ASKS_PATH  # written by the ask tools; one home for the path
     # The operator reads the panel in Pacific time; "today" must mean his day.
-    # ZoneInfo carries the real rules (tzdata is in the image — _timestamp has
-    # used it since the beginning), so this no longer hand-rolls the US DST
-    # calendar and cannot drift from what _timestamp reports.
+    # ZoneInfo carries the real rules (tzdata is in the image), so this no
+    # longer hand-rolls the US DST calendar. It is fixed to Pacific, not
+    # OWNER_TIMEZONE, so it can differ from what _timestamp reports.
     from zoneinfo import ZoneInfo as _ZoneInfo
 
     PACIFIC = _ZoneInfo("America/Los_Angeles")
