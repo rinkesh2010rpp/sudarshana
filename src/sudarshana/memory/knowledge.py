@@ -13,6 +13,12 @@ KNOWLEDGE_TYPES = ("concepts", "system", "built", "lessons")
 KNOWLEDGE_PAGE_MAX_BYTES = 1024
 KNOWLEDGE_TITLE_MAX_CHARS = 120
 KNOWLEDGE_RELATED_MAX = 5
+# schema.md "May not contain": change history inside a page body — "★ CORRECTED",
+# "EXTENDED", "SUPERSEDED" notes, or "fixed 12-15:". History belongs in log.md
+# and the day's log; a page states only what is true now, and an UPDATE bumps
+# its Updated date. Found only by reading a page against the spec (12-15 14:0x).
+KNOWLEDGE_HISTORY_MARKERS = ("CORRECTED", "EXTENDED", "SUPERSEDED", "★")
+KNOWLEDGE_HISTORY_PATTERN = r"\b(?:fixed|corrected|amended|edited|changed)\s+\d{1,2}-\d{1,2}\b"
 KNOWLEDGE_INDEX_HEADER = "# Knowledge index"
 # Not a rule for the agent — a signal for us: past this the index costs too
 # much to inject whole, and it's time to build per-turn retrieval instead.
@@ -29,9 +35,14 @@ def _parse_knowledge_page(path: str) -> dict:
 
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    page = {"title": "", "evidence": "", "related": [], "added": "", "superseded_by": ""}
+    page = {"title": "", "evidence": "", "related": [], "added": "", "superseded_by": "", "history": []}
+    fields = ("Evidence:", "Related:", "Added:", "Updated:", "Superseded-by:")
     for line in text.splitlines():
         s = line.strip()
+        if s and not s.startswith("# ") and not s.startswith(fields):
+            for m in re.finditer(KNOWLEDGE_HISTORY_PATTERN, s, re.I):
+                page["history"].append(m.group(0))
+            page["history"].extend(k for k in KNOWLEDGE_HISTORY_MARKERS if k in s)
         if not page["title"] and s.startswith("# "):
             page["title"] = s[2:].strip()
         elif s.startswith("Evidence:"):
@@ -91,6 +102,8 @@ def _maintain_knowledge(force: bool = False) -> None:
                 issues.append(f"{rel}: title {len(page['title'])} chars (limit {KNOWLEDGE_TITLE_MAX_CHARS})")
             if page["bytes"] > KNOWLEDGE_PAGE_MAX_BYTES:
                 issues.append(f"{rel}: {page['bytes']} bytes (limit {KNOWLEDGE_PAGE_MAX_BYTES})")
+            for h in page["history"]:
+                issues.append(f"{rel}: change history in body ('{h}') — schema: use an operation, not a note")
             if not page["evidence"]:
                 issues.append(f"{rel}: no 'Evidence:' line")
             if not page["added"]:
