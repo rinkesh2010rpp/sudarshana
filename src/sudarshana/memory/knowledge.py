@@ -19,6 +19,10 @@ KNOWLEDGE_RELATED_MAX = 5
 # its Updated date. Found only by reading a page against the spec (12-15 14:0x).
 KNOWLEDGE_HISTORY_MARKERS = ("CORRECTED", "EXTENDED", "SUPERSEDED", "★")
 KNOWLEDGE_HISTORY_PATTERN = r"\b(?:fixed|corrected|amended|edited|changed)\s+\d{1,2}-\d{1,2}\b"
+# Both dates live on one line in the schema's own shape — "Added: YYYY-MM-DD ·
+# Updated: YYYY-MM-DD" — so a line-anchored "^Updated:" check would call all 220
+# pages broken. Read the spec's example, not the field name.
+KNOWLEDGE_ADDED_PATTERN = r"\d{4}-\d{2}-\d{2} · Updated: \d{4}-\d{2}-\d{2}"
 KNOWLEDGE_INDEX_HEADER = "# Knowledge index"
 # Not a rule for the agent — a signal for us: past this the index costs too
 # much to inject whole, and it's time to build per-turn retrieval instead.
@@ -55,6 +59,7 @@ def _parse_knowledge_page(path: str) -> dict:
             m = re.match(r"([\w-]+)", s[len("Superseded-by:"):].strip())
             page["superseded_by"] = m.group(1) if m else ""
     page["bytes"] = len(text.encode("utf-8"))
+    page["added_ok"] = bool(re.fullmatch(KNOWLEDGE_ADDED_PATTERN, page["added"]))
     return page
 
 
@@ -104,6 +109,8 @@ def _maintain_knowledge(force: bool = False) -> None:
                 issues.append(f"{rel}: {page['bytes']} bytes (limit {KNOWLEDGE_PAGE_MAX_BYTES})")
             for h in page["history"]:
                 issues.append(f"{rel}: change history in body ('{h}') — schema: use an operation, not a note")
+            if page["added"] and not page["added_ok"]:
+                issues.append(f"{rel}: Added line '{page['added'][:48]}' — want 'YYYY-MM-DD · Updated: YYYY-MM-DD'")
             if not page["evidence"]:
                 issues.append(f"{rel}: no 'Evidence:' line")
             if not page["added"]:
