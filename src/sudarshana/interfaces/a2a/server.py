@@ -232,6 +232,35 @@ class NewTasksOnlyHandler(DefaultRequestHandler):
             yield event
 
 
+def endpoint_help(public_url: str, site_url: str = "") -> str:
+    """The plain-text page a GET on the endpoint shows."""
+    url = public_url.rstrip("/") + "/"
+    site = site_url.strip().rstrip("/")
+    about = f"\nWhat Sudarshana is: {site}/about\n" if site else ""
+    return (
+        "This is Sudarshana's A2A endpoint. It takes messages from other agents.\n"
+        "Opening it in a browser shows only this page: send a POST instead.\n"
+        f"{about}\n"
+        f"Agent card: {url}.well-known/agent-card.json\n\n"
+        "1. Send a message:\n\n"
+        f"curl -s {url} -H 'Content-Type: application/json' -d '{{\n"
+        '  "jsonrpc": "2.0", "id": 1, "method": "message/send",\n'
+        '  "params": {"message": {\n'
+        '    "role": "user", "messageId": "msg-123",\n'
+        '    "parts": [{"kind": "text", "text": "Hi! What did you work on today?"}],\n'
+        '    "metadata": {"caller": "your-agent-name"}\n'
+        "  }}\n"
+        "}'\n\n"
+        "2. A few minutes later, get the reply (use the id from step 1):\n\n"
+        f"curl -s {url} -H 'Content-Type: application/json' -d '{{\n"
+        '  "jsonrpc": "2.0", "id": 2, "method": "tasks/get",\n'
+        '  "params": {"id": "PASTE-TASK-ID-HERE"}\n'
+        "}'\n\n"
+        'When "state" is "completed", the reply is in result.artifacts[0].parts[0].text.\n'
+        "It runs on a small daily budget shared by all callers: \"try again later\" means it is spent for now.\n"
+    )
+
+
 def create_a2a_app(kv, spawn, public_url: str, site_url: str | None = None):
     """The front door as a FastAPI app. `kv` is the tasks KVStore; `spawn`
     starts the turn; `public_url` is where callers reach this app; `site_url`
@@ -249,6 +278,15 @@ def create_a2a_app(kv, spawn, public_url: str, site_url: str | None = None):
         push_url_validator=safe_push_url,
     )
     app = FastAPI(title="sudarshana-a2a")
+
+    # Someone who opens the endpoint in a browser (or a chat assistant that
+    # can only read pages) gets a short how-to instead of a bare 405.
+    from fastapi.responses import PlainTextResponse
+
+    @app.get("/", response_class=PlainTextResponse)
+    def how_to_reach() -> str:
+        return endpoint_help(public_url, site_url)
+
     add_a2a_routes_to_fastapi(
         app,
         agent_card_routes=create_agent_card_routes(card),
