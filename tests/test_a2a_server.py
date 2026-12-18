@@ -420,3 +420,17 @@ def test_the_server_runtime_serves_a2a_and_queues_the_turn(monkeypatch):
     task_id = r.json()["result"]["task"]["id"]
     [(kind, queued_id, _, text, caller)] = queued
     assert (kind, queued_id, text, caller) == ("a2a", task_id, "hi", "unknown agent")
+
+
+def test_opening_the_endpoint_shows_how_to_reach_it(front):
+    client, _, spawned = front
+    r = client.get("/")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/plain")
+    assert "https://example.test/.well-known/agent-card.json" in r.text
+    assert '"method": "message/send"' in r.text and '"method": "tasks/get"' in r.text
+
+
+def test_the_help_page_links_the_site_when_set():
+    app = server.create_a2a_app(DictKV(), lambda *a: None, "https://example.test/", "https://owner.example/")
+    assert "https://owner.example/about" in TestClient(app).get("/").text
