@@ -80,6 +80,11 @@ def _overview(env) -> dict:
     return resp.json()
 
 
+def test_the_overview_needs_the_owner(env):
+    assert env.client.get("/api/control/overview").status_code == 401
+    assert env.client.get("/api/control/overview", headers={"Authorization": "Basic t"}).status_code == 401
+
+
 def test_shape_and_a_healthy_verdict(env):
     env.store.put("current", {"state": "running-hourly", "since": _ago(1800)})
     env.store.put("turn:1", {"started": _ago(400), "ended": _ago(100), "outcome": "done"})
