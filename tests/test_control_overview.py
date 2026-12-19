@@ -145,6 +145,27 @@ def test_a_broken_asks_file_is_not_an_empty_list(env):
     assert body["asks"] == [] and body["asks_error"] is None
 
 
+def test_a_report_shows_a_roadmap_failure_instead_of_empty_progress(env):
+    env.store.put("turn:1", {
+        "started": _ago(400), "ended": _ago(100), "outcome": "done", "state": "running-hourly",
+        "report": {"doing": "d", "why": "w", "worked_on": ["gate-axe/t1"]},
+    })
+    p = env.root / "memory" / "roadmap.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("{not json", encoding="utf-8")
+    rep = _overview(env)["report"]
+    assert rep is not None and rep["roadmap_error"]
+    # The id is flagged missing, not silently dropped into an empty row set.
+    assert rep["worked_on_detail"] == [
+        {"ref": "gate-axe/t1", "initiative": "gate-axe", "missing": True}
+    ]
+    assert rep["project"] == ""
+    p.write_text('{"initiatives": []}', encoding="utf-8")
+    rep = _overview(env)["report"]
+    assert rep["roadmap_error"] is None
+    assert rep["worked_on_detail"][0]["missing"] is True
+
+
 def test_a_log_dir_that_cannot_be_read_is_not_an_empty_timeline(env):
     body = _overview(env)
     assert body["recent_work"] is None and body["recent_work_error"]
