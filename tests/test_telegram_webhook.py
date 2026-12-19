@@ -55,9 +55,12 @@ CLAIMS = _FakeDict("sudarshana-telegram-claims")
 
 
 @pytest.fixture()
-def mod(monkeypatch):
+def mod(monkeypatch, tmp_path):
     """The module, with modal.Dict and the spawned method faked out."""
     STORE.clear()
+    # The module refuses to load for a deploy without a .env.
+    (tmp_path / ".env").write_text("LLM_BASE_URL=x\n")
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         modal.Dict, "from_name", classmethod(lambda cls, name, create_if_missing=False: _FakeDict(name))
     )

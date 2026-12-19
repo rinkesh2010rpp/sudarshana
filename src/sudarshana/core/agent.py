@@ -24,9 +24,9 @@ from sudarshana.memory.roadmap import (
     _task_update,
 )
 from sudarshana.safety.tool_screen import (
-    SHELL_WITHHELD_SECRETS,
     TOOL_SCREEN_ENABLED,
     _build_tool_screen,
+    shell_env,
 )
 
 # --- Conversation thread: LangGraph checkpointer -----------------------------
@@ -392,7 +392,7 @@ def build_agent(deps) -> Agent:
 
     # The shell is passed an explicit env = os.environ minus the named
     # secrets (SHELL_WITHHELD_SECRETS: model, Telegram, broker, web chat
-    # and the like); the system
+    # and the like) and MODAL_* (so it can't deploy); the other system
     # vars and GITHUB_TOKEN stay. This only raises the bar — it stops a
     # naive `env`/`printenv` dump and accidental logging of those keys. It
     # is NOT isolation: the parent Python process still holds every secret
@@ -406,14 +406,11 @@ def build_agent(deps) -> Agent:
     # middleware writes compacted history and evicted tool results under
     # <artifacts_root>/, which defaults to "/" (container disk, lost on
     # restart). Everything else passes through to the shell backend.
-    shell_env = {
-        k: v for k, v in os.environ.items() if k not in SHELL_WITHHELD_SECRETS
-    }
     backend = CompositeBackend(
         default=LocalShellBackend(
             root_dir=VOLUME_PATH,
             virtual_mode=False,
-            env=shell_env,
+            env=shell_env(os.environ),
             inherit_env=False,
         ),
         routes={},

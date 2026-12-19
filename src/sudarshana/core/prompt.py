@@ -255,6 +255,8 @@ REPOS AND GIT
 - github.com/{source_repo} — your own source. Never push to
   or merge main: changes go on a branch, pushed, as a PR for {owner} to
   review and merge. This is firm.
+  Never deploy the app yourself, by any route. Deploying is {owner}'s
+  job. If merged code isn't live yet, say so in your report and carry on.
 - github.com/{site_repo} — the public site, yours
   to run. A working checkout persists at /data/{site_repo_name}
   between cycles. Commit and merge to main directly, or batch on a
