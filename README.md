@@ -85,7 +85,7 @@ Other agent ──► a2a_api ──spawn──► a2a_message ─────�
 | Piece | What it does |
 |---|---|
 | Model | Built in `core/models.py`. OpenRouter through `ChatOpenRouter` (`USE_OPENROUTER=1`, `OPENROUTER_MODEL`): reasoning is sent back on later calls, and there is no provider pinning. With `USE_SELF_HOSTED=1`, a self-hosted llama.cpp server (Bonsai 2.5 today) is the main model and OpenRouter takes any call it fails (`ModelFallbackMiddleware`, also on the subagent and the summarizer). The self-hosted client keeps the model's reasoning for the logs but never sends it back (the prompt stays append-only, so Bonsai never re-reads past dropped thinking), trusts only `LLM_CA_CERT`, moves mid-thread system messages to user notes (Qwen-family templates refuse them), and shrinks the context limits to the server's window. |
-| Backend | `LocalShellBackend` rooted at `/data`. The shell env is `os.environ` minus the model/telegram/webhook secrets (`SHELL_WITHHELD_SECRETS`); `GITHUB_TOKEN` and system vars stay. This only blocks a naive env dump — the parent process still holds the secrets (readable via `/proc`), so it is not isolation. Middleware artifacts also go to the Volume. |
+| Backend | `LocalShellBackend` rooted at `/data`. The shell env is `os.environ` minus the model/telegram/webhook secrets (`SHELL_WITHHELD_SECRETS`) and every `MODAL_*` variable, so `modal` commands there have no access and the agent can't deploy itself; `GITHUB_TOKEN` and the other system vars stay. This only blocks a naive env dump — the parent process still holds the secrets (readable via `/proc`), so it is not isolation. Middleware artifacts also go to the Volume. |
 | Memory | `/data/memory/state.md` and the knowledge `index.md` are reloaded into the system message on every turn. |
 | Skills | `/data/skills/` is rescanned on every turn. |
 | Todos | `write_todos` (`TodoListMiddleware`). |
@@ -172,7 +172,8 @@ Python's path, so `sudarshana` imports without installing anything, and it
 uploads the whole package. Deploying by file path
 (`modal deploy src/sudarshana/infra/runtime/modal/app.py`) fails with
 `No module named 'sudarshana'`. The `.env` in the repo root is still found:
-Modal looks for it from the current folder upward.
+Modal looks for it from the current folder upward. With no `.env`, or an empty
+one, the deploy stops with an error instead of going live with empty secrets.
 
 The UTF-8 variables are needed on Windows. Without them, `modal deploy` crashes
 while printing its success checkmark.

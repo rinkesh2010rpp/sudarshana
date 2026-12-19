@@ -113,6 +113,23 @@ SHELL_WITHHELD_SECRETS = {
 }
 
 
+def shell_env(environ) -> dict[str, str]:
+    """The environment for the agent's shell: `environ` minus the secrets above
+    and every MODAL_* variable.
+
+    Modal sets MODAL_IS_REMOTE=1 in its containers, and its client then uses the
+    container's own access instead of asking for a token. With that copied into
+    the shell, the agent could run `modal deploy`, and did on 2026-12-05 and
+    2026-12-18. It has no .env, so each deploy went live with empty secrets and
+    every turn crashed. The main process keeps these variables: the Volume, the
+    Dicts and spawn() need them. Like the rest of this, it raises the bar and is
+    not isolation."""
+    return {
+        k: v for k, v in environ.items()
+        if k not in SHELL_WITHHELD_SECRETS and not k.startswith("MODAL_")
+    }
+
+
 # The owner's firm rules, checked against tool calls before they run. Each one
 # matches a rule in SYSTEM_PROMPT, so the agent knows what it's held to: change
 # both together. Each must be checkable from one call: Jev sees the tool and its arguments, not the conversation. This is

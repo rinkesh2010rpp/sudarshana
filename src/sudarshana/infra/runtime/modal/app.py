@@ -67,6 +67,26 @@ from sudarshana.memory.status import STATUS_DICT_NAME
 
 app = modal.App("sudarshana")
 
+
+def _require_env_file() -> None:
+    """Stop a deploy that has no .env. Secret.from_dotenv() quietly returns an
+    empty secret then, and the app goes live with no keys (2026-12-05 and
+    2026-12-18). Same lookup as from_dotenv(): the current folder upward.
+    Skipped in the running container, which uses the deployed secret."""
+    if not modal.is_local():
+        return
+    from dotenv import dotenv_values, find_dotenv
+
+    path = find_dotenv(".env", usecwd=True)
+    if not path or not dotenv_values(path):
+        raise RuntimeError(
+            "No .env with values found from the current folder upward. Deploying "
+            "without it would replace the live app's secrets with empty ones."
+        )
+
+
+_require_env_file()
+
 # The repo root: app.py sits in src/sudarshana/infra/runtime/modal/.
 REPO_ROOT = Path(__file__).resolve().parents[5]
 
