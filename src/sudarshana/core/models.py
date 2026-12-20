@@ -92,9 +92,7 @@ def _openrouter():
     # ChatOpenRouter, not ChatOpenAI: it keeps the model's reasoning fields
     # (ChatOpenAI drops them) and sends them back on later calls, which
     # DeepSeek requires whenever tools are present.
-    from langchain_openrouter import ChatOpenRouter
-
-    return ChatOpenRouter(
+    return openrouter_class()(
         model=os.environ["OPENROUTER_MODEL"],
         api_key=os.environ["OPENROUTER_API_KEY"],
         max_tokens=OPENROUTER_MAX_TOKENS,
@@ -109,6 +107,33 @@ def _openrouter():
         # mangles tool calls, add a provider "ignore" / "quantizations" filter
         # rather than an order.
     )
+
+
+@functools.cache
+def openrouter_class():
+    # Built on first use so importing this module doesn't import langchain.
+    from langchain_openrouter import ChatOpenRouter
+    from langchain_openrouter.chat_models import _format_message_content
+
+    class ChatOpenRouterToolImages(ChatOpenRouter):
+        """ChatOpenRouter that also converts images in tool results.
+
+        The base class converts image blocks in user messages only. An image
+        read_file returned went out unconverted: older openrouter clients let
+        it through and the model never got the image (it guessed instead, as
+        on 2026-11-08); newer ones reject it, so one screenshot in the thread
+        crashed every turn (2026-12-19). Delete this class once
+        https://github.com/langchain-ai/langchain/issues/40435 is fixed.
+        """
+
+        def _create_message_dicts(self, messages, stop):
+            message_dicts, params = super()._create_message_dicts(messages, stop)
+            for d in message_dicts:
+                if d["role"] == "tool":
+                    d["content"] = _format_message_content(d["content"])
+            return message_dicts, params
+
+    return ChatOpenRouterToolImages
 
 
 def _self_hosted(max_tokens: int):

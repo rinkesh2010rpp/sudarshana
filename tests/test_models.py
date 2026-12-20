@@ -7,7 +7,7 @@ but never sent back, and that system messages are reshaped for Qwen-family
 templates, which refuse a system message anywhere but first.
 """
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from sudarshana.core import models
 
@@ -27,7 +27,7 @@ def env(monkeypatch):
 def test_openrouter_alone_is_unchanged(env):
     env.setenv("USE_OPENROUTER", "1")
     m = models.build_models()
-    assert type(m.primary).__name__ == "ChatOpenRouter"
+    assert isinstance(m.primary, models.openrouter_class())
     assert m.fallbacks == []
     assert m.primary.profile["max_input_tokens"] == 128_000
     assert (m.summarize_at, m.keep) == (70_000, 8_000)
@@ -39,7 +39,7 @@ def test_self_hosted_first_with_openrouter_fallback(env):
     env.setenv("USE_SELF_HOSTED", "1")
     m = models.build_models()
     assert isinstance(m.primary, models.self_hosted_class())
-    assert [type(f).__name__ for f in m.fallbacks] == ["ChatOpenRouter"]
+    assert [type(f) for f in m.fallbacks] == [models.openrouter_class()]
     # 64K window: limits shrink with it, and the fallback gets the same ones.
     assert m.max_input_tokens == int(65_536 * 0.9)
     assert m.primary.profile["max_input_tokens"] == m.max_input_tokens
@@ -104,3 +104,48 @@ def test_reasoning_is_kept_from_the_response():
     msg = result.generations[0].message
     assert msg.content == "hi"
     assert msg.additional_kwargs["reasoning_content"] == "short thought"
+
+
+PNG = {"type": "image", "base64": "iVBORw0KGgo=", "mime_type": "image/png"}
+
+
+def _sent_to_openrouter(monkeypatch, content):
+    """The body that would leave the machine for a tool result with `content`,
+    after the openrouter client's own validation. Nothing is sent."""
+    import json
+
+    import httpx
+
+    sent = []
+
+    def fake_send(self, request, **kwargs):
+        sent.append(json.loads(request.read()))
+        return httpx.Response(200, request=request, json={
+            "id": "g1", "object": "chat.completion", "created": 1, "model": "m/x",
+            "system_fingerprint": None, "choices": [{
+                "index": 0, "finish_reason": "stop", "logprobs": None,
+                "message": {"role": "assistant", "content": "ok"}}]})
+
+    monkeypatch.setattr(httpx.Client, "send", fake_send)
+    llm = models.openrouter_class()(model="m/x", api_key="k")
+    thread = [
+        HumanMessage("open it"),
+        AIMessage("", tool_calls=[{"name": "read_file", "args": {"file_path": "/tmp/a.png"}, "id": "c1"}]),
+        ToolMessage(content, tool_call_id="c1"),
+    ]
+    assert llm.invoke(thread).content == "ok"
+    assert thread[-1].content == content  # the saved thread is not rewritten
+    return sent[0]["messages"][-1]
+
+
+def test_image_in_a_tool_result_reaches_openrouter(monkeypatch):
+    image_url = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}
+    text = {"type": "text", "text": "a screenshot"}
+    assert _sent_to_openrouter(monkeypatch, [PNG])["content"] == [image_url]
+    assert _sent_to_openrouter(monkeypatch, [text, PNG])["content"] == [text, image_url]
+    assert _sent_to_openrouter(monkeypatch, [image_url])["content"] == [image_url]
+
+
+def test_text_tool_result_is_unchanged(monkeypatch):
+    assert _sent_to_openrouter(monkeypatch, "two files") == {
+        "role": "tool", "tool_call_id": "c1", "content": "two files"}
