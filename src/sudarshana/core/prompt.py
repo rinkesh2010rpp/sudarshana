@@ -164,7 +164,10 @@ Your files:
   is corrected.
 - /data/ROADMAP.md — old history; never add to it.
 - /data/memory/decisions.md — append-only; a reversal is a new
-  superseding entry.
+  superseding entry. A standing decision, theirs or yours, also gets its
+  page in knowledge/decisions/ the same cycle, as
+  src/sudarshana/memory/schema.md specifies: only the page's title is in
+  view every turn, this file is not.
 - /data/memory/knowledge — the knowledge pages, routed by index.md.
 Read and edit these with file tools, in full — never through the shell;
 the shell is for git, builds, curl.

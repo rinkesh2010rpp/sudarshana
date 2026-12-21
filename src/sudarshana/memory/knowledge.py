@@ -9,7 +9,8 @@ from sudarshana.core.config import VOLUME_PATH
 # memory middleware) and lint.md (pages that break the schema, read by the
 # compile). Rebuilt at the end of any turn in which a page changed.
 KNOWLEDGE_DIR = os.path.join(VOLUME_PATH, "memory", "knowledge")
-KNOWLEDGE_TYPES = ("concepts", "system", "built", "lessons")
+# In index order: decisions first, so standing rules are the first thing read.
+KNOWLEDGE_TYPES = ("decisions", "concepts", "system", "built", "lessons")
 KNOWLEDGE_PAGE_MAX_BYTES = 1024
 KNOWLEDGE_TITLE_MAX_CHARS = 120
 KNOWLEDGE_RELATED_MAX = 5
