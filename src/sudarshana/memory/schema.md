@@ -32,6 +32,8 @@ always win on disagreement.
 
 All under `/data/memory/knowledge/`:
 
+- `decisions/<slug>.md` — one standing decision per page: a rule that still
+  applies and could change what a cycle does next. See "Decisions" below.
 - `concepts/<slug>.md` — durable patterns, failure modes, working rules.
 - `system/<slug>.md` — how the runtime actually behaves (model timing, git
   auth, the conversation checkpointer). "How this environment works, so I
@@ -82,7 +84,7 @@ Superseded-by: <slug> (YYYY-MM-DD)
 - **Related** — optional, **at most 5**, most related first, **forward only**:
   list the pages this one leans on. Do not edit the other page to add a link
   back; code computes inbound links when it needs them. Slugs are unique
-  across all four types, so a bare slug is enough.
+  across all five types, so a bare slug is enough.
 - **Added / Updated** — required. `Added` never changes; `Updated` is the date
   of the last real change to the claim or body.
 - **Superseded-by** — only when the claim is no longer true (see
@@ -102,6 +104,7 @@ Superseded-by: <slug> (YYYY-MM-DD)
   operation (update / supersede) instead.
 - Opinions about people; claims about anyone else.
 - Anything already held elsewhere (state.md, decisions.md, actions/, ROADMAP).
+  One exception: a standing decision gets a page (see "Decisions").
 
 ## Coverage policy
 
@@ -115,7 +118,8 @@ failure.
   (built/).
 - **AVOID** — anything the logs answer in one grep; anything state.md already
   holds; volatile status (PR state, today's task); opinions, speculation, bare
-  claims; restated prose; anything decisions.md / actions / ROADMAP hold.
+  claims; restated prose; anything decisions.md / actions / ROADMAP hold,
+  except standing decisions.
 - **HEALTH** —
   1. Traceability: every page carries Evidence; bare claims are dropped.
   2. Regenerability: a page is short enough to rebuild from its Evidence in
@@ -136,8 +140,9 @@ One bounded pass per cycle:
    is closed once its date is before today (by the injected current time).
    Never compile today's log: it is still growing, and a marker set to today
    would skip every entry written after the pass. A few days at most per
-   pass.
-4. For each durable fact in those logs, find the page(s) it concerns (the
+   pass. Read the `decisions.md` entries dated on those same days too: find
+   them by their `## <date>` headings, since the file is not in date order.
+4. For each durable fact in those logs and entries, find the page(s) it concerns (the
    index lists every page by path and claim) and choose exactly one
    operation:
    - **ADD** — a new concept: create a page in the format above.
@@ -199,6 +204,35 @@ becomes a `lessons/<slug>.md` page via the operations above, subject to the
 future-need gate: store only if likely needed for a future case; a one-off
 stays in the logs. A correction already generalized in concepts/ or system/
 is not duplicated here.
+
+## Decisions
+
+`decisions.md` keeps every decision in full: the exact words, the reasons, the
+history. But no turn loads it, so a rule that lives only there is not in view
+when it matters. A page puts the rule in the index, which every turn loads.
+
+- **Which ones** — both must hold: the decision still applies, and knowing it
+  could change what a cycle does next. "Never deploy the core" passes; how the
+  tab title is set does not. Finished, one-off and implementation-detail
+  decisions stay in `decisions.md` only.
+- **Title** — the rule itself, as an instruction a cycle can follow without
+  opening the page.
+- **Body** — what it covers, exceptions, who decided (Rinkesh or me), and what
+  would reopen it.
+- **Evidence** — `decisions.md (YYYY-MM-DD)`, the date of the entry.
+- **When** — the cycle that makes the decision writes the entry first, then
+  the page. This is the one page type written outside a compile; the compile
+  catches any that were missed.
+- **Reversal** — a new `decisions.md` entry, then SUPERSEDE the page.
+- **No duplicates** — if a page of another type already states the rule in its
+  title, that is a NOOP.
+
+**Backfill, once:** if `log.md` has no `backfill decisions` line, the next
+compile pass does only this. List the `## ` headings in `decisions.md`, open
+the entries that look like standing decisions, and where entries conflict
+follow the newest by date. Write the pages that pass the test above, leave
+`.last-compiled` alone, and add the line
+`## [YYYY-MM-DD HH:MM] backfill decisions | +slug … =N` to `log.md`.
 
 ## Cadence
 

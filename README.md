@@ -128,7 +128,7 @@ All are on the same Modal app. `status-api` and `inbox-api` have CORS open to an
 |---|---|
 | `VISION.md`, `ROADMAP.md`, `actions/`, `logs/<date>.md` | The agent's own canonical record. It maintains these, and they win over everything derived. |
 | `memory/state.md`, `memory/decisions.md` | Where things stand right now, and the decisions log. |
-| `memory/knowledge/` | Compiled knowledge pages. The rules are in [`src/sudarshana/memory/schema.md`](src/sudarshana/memory/schema.md). Code regenerates `index.md` and `lint.md`. |
+| `memory/knowledge/` | Compiled knowledge pages, including one per standing decision. The rules are in [`src/sudarshana/memory/schema.md`](src/sudarshana/memory/schema.md). Code regenerates `index.md` and `lint.md`. |
 | `skills/` | The skills library. |
 | `checkpoints.db`, `checkpoints.db.bak` | The conversation thread, and its backup as of the last turn end. |
 | `llm-calls/` | One log entry for every model call. |

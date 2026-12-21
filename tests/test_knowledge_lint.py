@@ -126,3 +126,34 @@ def _page_body(paragraph, stem):
         Added: 2026-12-15 · Updated: 2026-12-15
         """
     )
+
+
+def test_a_decision_page_leads_the_index_until_it_is_superseded(tmp_path, monkeypatch):
+    """A page in a folder the code doesn't know is left out of the index with
+    no warning, so the folder schema.md names has to be one the code reads."""
+    root = tmp_path / "knowledge"
+    for folder in ("concepts", "decisions"):
+        (root / folder).mkdir(parents=True)
+
+    def write(rel, title, extra=""):
+        (root / rel).write_text(
+            f"# {title}\n\nBody.\n\nEvidence: decisions.md (2026-12-05)\n"
+            f"Added: 2026-12-05 · Updated: 2026-12-05\n{extra}",
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(knowledge, "KNOWLEDGE_DIR", str(root))
+    write("concepts/a-pattern.md", "A pattern")
+    write("decisions/no-deploy.md", "Never deploy the core")
+    knowledge._maintain_knowledge(force=True)
+    index = (root / "index.md").read_text(encoding="utf-8")
+    assert "- decisions/no-deploy.md — Never deploy the core" in index
+    assert index.index("## decisions") < index.index("## concepts")
+
+    write("decisions/deploy-on-ask.md", "Deploy the core only when asked")
+    write("decisions/no-deploy.md", "Never deploy the core", "Superseded-by: deploy-on-ask (2026-12-20)\n")
+    knowledge._maintain_knowledge(force=True)
+    live, history = (root / "index.md").read_text(encoding="utf-8").split("## superseded")
+    assert "decisions/deploy-on-ask.md" in live
+    assert "decisions/no-deploy.md" not in live
+    assert "decisions/no-deploy.md → deploy-on-ask" in history
