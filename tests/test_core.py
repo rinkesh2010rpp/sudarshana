@@ -36,9 +36,22 @@ def test_prompt_names_the_owner_channel_twice():
 
 def test_rendered_prompt_has_no_placeholders_left():
     rendered = prompt.render_system_prompt("Telegram")
-    for name in ("owner_channel", "owner", "source_repo", "site_repo", "site_repo_name"):
+    for name in ("owner_channel", "owner", "schema_path", "source_repo", "site_repo", "site_repo_name"):
         assert "{" + name + "}" not in rendered
     assert f"github.com/{prompt.SOURCE_REPO} — your own source" in rendered
+
+
+def test_prompt_points_at_the_schema_that_shipped_with_the_code():
+    """Not the agent's /data checkout, which can be behind the running code."""
+    from pathlib import Path
+
+    from sudarshana.memory import knowledge
+
+    shipped = Path(knowledge.__file__).resolve().with_name("schema.md")
+    assert Path(prompt.SCHEMA_PATH) == shipped and shipped.is_file()
+    rendered = prompt.render_system_prompt("Telegram")
+    assert prompt.SCHEMA_PATH in rendered
+    assert "src/sudarshana/memory/schema.md" not in rendered.replace(prompt.SCHEMA_PATH, "")
 
 
 def test_tool_constitution_names_the_owner():
