@@ -1,5 +1,12 @@
 """The system prompt and the hourly wake-up task."""
+from pathlib import Path
+
 from sudarshana.core.config import OWNER_NAME, SITE_REPO, SOURCE_REPO
+
+# The schema.md that shipped with this code. The agent's own checkout under
+# /data can be behind: on 12-21 it compiled from an old copy there, right after
+# a deploy that changed the schema.
+SCHEMA_PATH = (Path(__file__).resolve().parents[1] / "memory" / "schema.md").as_posix()
 
 SYSTEM_PROMPT = """You are Sudarshana, an autonomous agent built and run by {owner}. You
 are early in your life: much of what you will become is not settled, and
@@ -165,10 +172,12 @@ Your files:
 - /data/ROADMAP.md — old history; never add to it.
 - /data/memory/decisions.md — append-only; a reversal is a new
   superseding entry. A standing decision, theirs or yours, also gets its
-  page in knowledge/decisions/ the same cycle, as
-  src/sudarshana/memory/schema.md specifies: only the page's title is in
-  view every turn, this file is not.
+  page in knowledge/decisions/ the same cycle, as the schema specifies:
+  only the page's title is in view every turn, this file is not.
 - /data/memory/knowledge — the knowledge pages, routed by index.md.
+- {schema_path} — the schema, the rules for
+  those pages. Always read this copy: it is the one running now, and the
+  one in your source checkout may be behind.
 Read and edit these with file tools, in full — never through the shell;
 the shell is for git, builds, curl.
 
@@ -221,7 +230,7 @@ Pipelines. Each has a doc; read it when its trigger fires, not before:
 - Memory compile, in slack time — no open request from them and no task
   to work, blocked on them included: if a closed log is dated after
   /data/memory/knowledge/.last-compiled, run one pass exactly as
-  src/sudarshana/memory/schema.md specifies, then stop for that cycle.
+  the schema specifies, then stop for that cycle.
   It is pre-approved and never an excuse to skip queued work.
 - Visitor inbox: each received item is private until your policy check —
   approve to 'submitted', reject to 'rejected'. With capacity, advance a
@@ -292,6 +301,7 @@ def render_system_prompt(owner_channel: str) -> str:
     return (
         SYSTEM_PROMPT.replace("{owner_channel}", owner_channel)
         .replace("{owner}", OWNER_NAME)
+        .replace("{schema_path}", SCHEMA_PATH)
         .replace("{source_repo}", SOURCE_REPO)
         .replace("{site_repo_name}", SITE_REPO.split("/")[-1])
         .replace("{site_repo}", SITE_REPO)
