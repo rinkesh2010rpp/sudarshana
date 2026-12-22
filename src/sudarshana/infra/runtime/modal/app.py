@@ -57,6 +57,7 @@ from sudarshana.integrations.a2a import A2A_DICT_NAME
 from sudarshana.interfaces.a2a.server import create_a2a_app
 from sudarshana.interfaces.a2a.stores import A2A_TASKS_DICT_NAME
 from sudarshana.interfaces.a2a.turn import a2a_turn
+from sudarshana.interfaces.a2a.visits import A2A_VISITS_DICT_NAME, roll_up
 from sudarshana.interfaces.http.control import create_control_app
 from sudarshana.interfaces.http.inbox import create_inbox_app
 from sudarshana.interfaces.http.status import create_status_app
@@ -288,6 +289,8 @@ def a2a_api():
         modal_kv(A2A_TASKS_DICT_NAME),
         lambda task_id, context_id, text, caller: Sudarshana().a2a_message.spawn(task_id, context_id, text, caller),
         public_url.rstrip("/") + "/",
+        # Who visits, with ?src= or IP and location (interfaces/a2a/visits.py).
+        visits_kv=modal_kv(A2A_VISITS_DICT_NAME),
     )
 
 
@@ -320,3 +323,9 @@ def hourly_trigger():
     # spawn(), not remote(): a blocking wrapper sat for the whole run, and
     # when Modal preempted it the retry started a second, overlapping run.
     Sudarshana().hourly_checkin.spawn()
+    # A2A visit log: fold earlier days into day lists and keep them from
+    # expiring (modal.Dict drops entries after 7 days untouched).
+    try:
+        roll_up(modal_kv(A2A_VISITS_DICT_NAME))
+    except Exception as e:
+        print(f"[a2a-visits] roll-up failed: {e!r}")
