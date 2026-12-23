@@ -6,15 +6,10 @@ logged with its source; any other request with its IP, the country and
 city that IP looks up to, and the caller's user agent. Both keep the time
 and the path.
 
-Storage is its own named modal.Dict (`sudarshana-a2a-visits`), beside the
-tasks Dict. Keys:
-  visit:<time>-<rand>  one visit, as JSON (today's visits)
-  day:<YYYY-MM-DD>     that day's visits, as a JSON list (folded by roll_up)
-
-A modal.Dict drops entries after 7 days without a read or write, so the
-hourly cron calls `roll_up`: it folds every visit from before today into
-its day's list and reads each day list, which keeps them all alive. Only
-the cron writes day lists, so two writers never race on one.
+Each visit is its own small JSON file on a Volume used only for visits
+(`sudarshana-a2a-visits`), at `<YYYY-MM-DD>/<time>-<rand>.json`. Files on
+a Volume never expire, and every file has its own name, so two containers
+never write the same one; a commit after each write makes it visible.
 
 Logging must never break or slow a request: it runs after the response is
 sent, in a thread, with a time limit, and every failure is swallowed.
@@ -22,16 +17,16 @@ sent, in a thread, with a time limit, and every failure is swallowed.
 import asyncio
 import ipaddress
 import json
+import os
 import secrets
+import threading
 from collections import Counter
 from datetime import datetime, timezone
 from urllib.parse import parse_qs
 
 from sudarshana.interfaces.a2a.stores import clean_label
 
-A2A_VISITS_DICT_NAME = "sudarshana-a2a-visits"
-# Most visits kept per day; anything past it is only counted.
-DAY_CAP = 5000
+A2A_VISITS_VOLUME_NAME = "sudarshana-a2a-visits"
 LOOKUP_TIMEOUT_S = 2.0
 RECORD_TIMEOUT_S = 5.0
 _GEO_CACHE_MAX = 1000
@@ -116,8 +111,28 @@ def visit_of(scope, lookup=geo_lookup, now: datetime | None = None) -> dict:
     return visit
 
 
-def record(kv, visit: dict) -> None:
-    kv[f"visit:{visit['time']}-{secrets.token_hex(3)}"] = json.dumps(visit)
+_commit_lock = threading.Lock()
+
+
+def visit_path(visit: dict) -> str:
+    """Where one visit's file goes, relative to the Volume's root."""
+    return f"{visit['time'][:10]}/{visit['time']}-{secrets.token_hex(4)}.json"
+
+
+def save_to(root: str, commit=None):
+    """A `save(visit)` that writes each visit as its own file under `root`,
+    then calls `commit` (the Volume's), one commit at a time per container."""
+
+    def save(visit: dict) -> None:
+        path = os.path.join(root, visit_path(visit))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(visit, f)
+        if commit is not None:
+            with _commit_lock:
+                commit()
+
+    return save
 
 
 # --- the middleware -----------------------------------------------------------
@@ -128,9 +143,9 @@ class VisitLogger:
     already gone out when logging starts, so a slow lookup or a failed write
     never reaches the caller."""
 
-    def __init__(self, app, kv, lookup=geo_lookup):
+    def __init__(self, app, save, lookup=geo_lookup):
         self.app = app
-        self.kv = kv
+        self.save = save
         self.lookup = lookup
 
     async def __call__(self, scope, receive, send):
@@ -141,68 +156,25 @@ class VisitLogger:
         finally:
             try:
                 await asyncio.wait_for(
-                    asyncio.to_thread(lambda: record(self.kv, visit_of(scope, self.lookup))),
+                    asyncio.to_thread(lambda: self.save(visit_of(scope, self.lookup))),
                     timeout=RECORD_TIMEOUT_S,
                 )
             except Exception as e:
                 print(f"[a2a-visits] not logged: {e!r}")
 
 
-# --- keeping and reading them ------------------------------------------------
+# --- reading them ------------------------------------------------------------
 
 
-def _day_key(day: str) -> str:
-    return f"day:{day}"
-
-
-def _read_day(kv, day: str) -> dict:
-    raw = kv.get(_day_key(day))
-    return json.loads(raw) if raw else {"visits": [], "dropped": 0}
-
-
-def roll_up(kv, now: datetime | None = None) -> int:
-    """Fold visits from before today (UTC) into their day lists, and read
-    every day list so none expires. Returns how many visits were folded."""
-    today = (now or _utc_now()).strftime("%Y-%m-%d")
-    by_day: dict[str, list[tuple[str, dict]]] = {}
-    day_keys = []
-    for key in list(kv.keys()):
-        key = str(key)
-        if key.startswith("day:"):
-            day_keys.append(key)
-        elif key.startswith("visit:") and key[len("visit:"):][:10] < today:
-            raw = kv.get(key)
-            if raw:
-                by_day.setdefault(key[len("visit:"):][:10], []).append((key, json.loads(raw)))
-    folded = 0
-    for day, entries in sorted(by_day.items()):
-        stored = _read_day(kv, day)
-        for _, visit in sorted(entries, key=lambda e: e[1].get("time", "")):
-            if len(stored["visits"]) < DAY_CAP:
-                stored["visits"].append(visit)
-            else:
-                stored["dropped"] += 1
-        kv[_day_key(day)] = json.dumps(stored)
-        for key, _ in entries:
-            del kv[key]
-        folded += len(entries)
-    for key in day_keys:
-        kv.get(key)  # a read keeps the entry alive
-    return folded
-
-
-def all_visits(kv) -> list[dict]:
-    """Every visit kept, oldest first."""
+def load_visits(files) -> list[dict]:
+    """Every visit in `files` (an iterable of each file's bytes), oldest first.
+    A file that isn't valid JSON is skipped."""
     visits = []
-    for key in list(kv.keys()):
-        key = str(key)
-        raw = kv.get(key)
-        if not raw:
-            continue
-        if key.startswith("day:"):
-            visits.extend(json.loads(raw)["visits"])
-        elif key.startswith("visit:"):
+    for raw in files:
+        try:
             visits.append(json.loads(raw))
+        except ValueError:
+            continue
     return sorted(visits, key=lambda v: v.get("time", ""))
 
 

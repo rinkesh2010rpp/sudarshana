@@ -3,11 +3,9 @@
 Why: the owner wants to see where A2A callers come from. A link tagged
 ?src= must be logged with its source; any other request with its IP and
 location. Logging must never change a response, even when it fails, and
-earlier days must be folded and kept alive so the Dict's 7-day expiry
-doesn't eat them.
+each visit must land in its own file so two writers never clash.
 """
 import json
-from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
@@ -17,7 +15,14 @@ from sudarshana.interfaces.a2a import server, visits
 H = {"A2A-Version": "1.0"}
 
 
-def _app(monkeypatch, visits_kv, lookup=None):
+class Saved(list):
+    """A save_visit that keeps visits in memory."""
+
+    def __call__(self, visit):
+        self.append(visit)
+
+
+def _app(monkeypatch, save, lookup=None):
     monkeypatch.setattr(server, "JEV_ENABLED", False)
     lookups = []
 
@@ -26,21 +31,17 @@ def _app(monkeypatch, visits_kv, lookup=None):
         return {"country": "US", "city": "Seattle"}
 
     app = server.create_a2a_app(
-        DictKV(), lambda *a: None, "https://example.test/", "", visits_kv=visits_kv, geo_lookup=lookup or fake_lookup
+        DictKV(), lambda *a: None, "https://example.test/", "", save_visit=save, geo_lookup=lookup or fake_lookup
     )
     return TestClient(app), lookups
 
 
-def _logged(kv):
-    return [json.loads(v) for k, v in kv.items() if k.startswith("visit:")]
-
-
 def test_a_tagged_card_fetch_logs_its_source(monkeypatch):
-    kv = DictKV()
-    client, lookups = _app(monkeypatch, kv)
+    saved = Saved()
+    client, lookups = _app(monkeypatch, saved)
     r = client.get("/.well-known/agent-card.json?src=reddit")
     assert r.status_code == 200 and r.json()["name"] == "Sudarshana"
-    [visit] = _logged(kv)
+    [visit] = saved
     assert visit["source"] == "reddit"
     assert visit["path"] == "/.well-known/agent-card.json"
     assert visit["time"].endswith("Z")
@@ -49,8 +50,8 @@ def test_a_tagged_card_fetch_logs_its_source(monkeypatch):
 
 
 def test_an_untagged_message_logs_ip_location_and_user_agent(monkeypatch):
-    kv = DictKV()
-    client, lookups = _app(monkeypatch, kv)
+    saved = Saved()
+    client, lookups = _app(monkeypatch, saved)
     msg = {"messageId": "m1", "role": "ROLE_USER", "parts": [{"text": "hello"}]}
     r = client.post(
         "/",
@@ -58,7 +59,7 @@ def test_an_untagged_message_logs_ip_location_and_user_agent(monkeypatch):
         json={"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": {"message": msg}},
     )
     assert "result" in r.json()
-    [visit] = _logged(kv)
+    [visit] = saved
     assert visit["ip"] == "203.0.113.7"
     assert (visit["country"], visit["city"]) == ("US", "Seattle")
     assert visit["user_agent"] == "planner-bot/2"
@@ -68,27 +69,26 @@ def test_an_untagged_message_logs_ip_location_and_user_agent(monkeypatch):
 
 
 def test_a_source_is_cleaned_and_an_empty_one_counts_as_untagged(monkeypatch):
-    kv = DictKV()
-    client, _ = _app(monkeypatch, kv)
+    saved = Saved()
+    client, _ = _app(monkeypatch, saved)
     client.get("/.well-known/agent-card.json?src=<script>reddit</script>")
     client.get("/.well-known/agent-card.json?src=")
-    tagged, untagged = sorted(_logged(kv), key=lambda v: "source" not in v)
+    tagged, untagged = sorted(saved, key=lambda v: "source" not in v)
     assert tagged["source"] == "scriptredditscript"
     assert "source" not in untagged and "ip" in untagged
 
 
 def test_a_failing_store_or_lookup_never_changes_the_response(monkeypatch):
-    class BrokenKV(DictKV):
-        def __setitem__(self, key, value):
-            raise RuntimeError("store down")
+    def broken_save(visit):
+        raise RuntimeError("store down")
 
     def broken_lookup(ip):
         raise RuntimeError("lookup down")
 
     plain = TestClient(server.create_a2a_app(DictKV(), lambda *a: None, "https://example.test/", ""))
     expected = plain.get("/.well-known/agent-card.json").json()
-    for kv, lookup in ((BrokenKV(), None), (DictKV(), broken_lookup)):
-        client, _ = _app(monkeypatch, kv, lookup)
+    for save, lookup in ((broken_save, None), (Saved(), broken_lookup)):
+        client, _ = _app(monkeypatch, save, lookup)
         r = client.get("/.well-known/agent-card.json")
         assert r.status_code == 200 and r.json() == expected
 
@@ -105,18 +105,20 @@ def test_private_addresses_are_not_looked_up():
     assert visits.geo_lookup("not-an-ip") == {}
 
 
-def test_roll_up_folds_earlier_days_and_keeps_today():
-    kv = DictKV()
-    visits.record(kv, {"time": "2026-12-20T10:00:00Z", "source": "reddit", "path": "/"})
-    visits.record(kv, {"time": "2026-12-21T09:00:00Z", "ip": "203.0.113.7", "country": "US", "city": "", "path": "/"})
-    visits.record(kv, {"time": "2026-12-22T08:00:00Z", "source": "hn", "path": "/"})
-    now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
-    assert visits.roll_up(kv, now) == 2
-    assert sorted(k.split(":")[0] for k in kv.keys()) == ["day", "day", "visit"]
-    assert json.loads(kv.get("day:2026-12-20"))["visits"][0]["source"] == "reddit"
-    # A second run folds nothing and adds to nothing.
-    assert visits.roll_up(kv, now) == 0
-    assert len(visits.all_visits(kv)) == 3
+def test_each_visit_gets_its_own_file_and_reads_back(tmp_path):
+    commits = []
+    save = visits.save_to(str(tmp_path), lambda: commits.append(1))
+    same_second = {"time": "2026-12-22T08:00:00Z", "source": "reddit", "path": "/"}
+    save(dict(same_second))
+    save(dict(same_second))
+    save({"time": "2026-12-23T09:00:00Z", "ip": "203.0.113.7", "country": "US", "city": "", "path": "/"})
+    files = sorted(tmp_path.rglob("*.json"))
+    # Two visits in the same second still get two files, under their UTC day.
+    assert len(files) == 3 and len(commits) == 3
+    assert sorted(p.parent.name for p in files) == ["2026-12-22", "2026-12-22", "2026-12-23"]
+    (tmp_path / "2026-12-23" / "broken.json").write_text("{not json")
+    loaded = visits.load_visits(p.read_bytes() for p in tmp_path.rglob("*.json"))
+    assert [v.get("source") for v in loaded] == ["reddit", "reddit", None]
 
 
 def test_report_counts_by_source_and_lists_the_latest():

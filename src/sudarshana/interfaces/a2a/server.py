@@ -261,12 +261,12 @@ def endpoint_help(public_url: str, site_url: str = "") -> str:
     )
 
 
-def create_a2a_app(kv, spawn, public_url: str, site_url: str | None = None, visits_kv=None, geo_lookup=None):
+def create_a2a_app(kv, spawn, public_url: str, site_url: str | None = None, save_visit=None, geo_lookup=None):
     """The front door as a FastAPI app. `kv` is the tasks KVStore; `spawn`
     starts the turn; `public_url` is where callers reach this app; `site_url`
     is the owner's public site, read from SITE_URL when not given. With a
-    `visits_kv`, every request is logged there (visits.py); `geo_lookup`
-    replaces the IP-to-location lookup, for tests."""
+    `save_visit(visit)`, every request is logged through it (visits.py);
+    `geo_lookup` replaces the IP-to-location lookup, for tests."""
     from fastapi import FastAPI
 
     if site_url is None:
@@ -295,9 +295,9 @@ def create_a2a_app(kv, spawn, public_url: str, site_url: str | None = None, visi
         jsonrpc_routes=create_jsonrpc_routes(handler, rpc_url="/", enable_v0_3_compat=True),
         rest_routes=create_rest_routes(handler, enable_v0_3_compat=True),
     )
-    if visits_kv is not None:
+    if save_visit is not None:
         from sudarshana.interfaces.a2a.visits import VisitLogger
         from sudarshana.interfaces.a2a.visits import geo_lookup as default_lookup
 
-        app.add_middleware(VisitLogger, kv=visits_kv, lookup=geo_lookup or default_lookup)
+        app.add_middleware(VisitLogger, save=save_visit, lookup=geo_lookup or default_lookup)
     return app
