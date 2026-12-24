@@ -12,6 +12,10 @@ Each visit is its own small JSON file on a Volume used only for visits
 a Volume never expire, and every file has its own name, so two containers
 never write the same one; a commit after each write makes it visible.
 
+Outside Modal (the server runtime) the same files go to a plain folder,
+`<SUDARSHANA_DATA>/a2a-visits/` (`/data/a2a-visits/` when unset), with no
+commit; `local_visits_dir()` gives it.
+
 Logging must never break or slow a request: it runs after the response is
 sent, in a thread, with a time limit, and every failure is swallowed.
 """
@@ -28,6 +32,7 @@ from urllib.parse import parse_qs
 from sudarshana.interfaces.a2a.stores import clean_label
 
 A2A_VISITS_VOLUME_NAME = "sudarshana-a2a-visits"
+A2A_VISITS_DIRNAME = "a2a-visits"
 LOOKUP_TIMEOUT_S = 2.0
 RECORD_TIMEOUT_S = 5.0
 _GEO_CACHE_MAX = 1000
@@ -102,7 +107,9 @@ def geo_lookup(ip: str) -> dict:
 def visit_of(scope, lookup=geo_lookup, now: datetime | None = None) -> dict:
     """The line to keep for one request."""
     when = _iso(now or _utc_now())
-    path = (scope.get("root_path") or "") + (scope.get("path") or "/")
+    # The full path: under a mount (the server runtime's /a2a) it already
+    # starts with the mount's root_path.
+    path = scope.get("path") or "/"
     source = source_of(scope)
     if source:
         return {"time": when, "source": source, "path": path}
@@ -167,6 +174,13 @@ class VisitLogger:
                 print(f"[a2a-visits] not logged: {e!r}")
 
 
+def local_visits_dir() -> str:
+    """The visits folder outside Modal: a2a-visits/ in the workspace folder."""
+    from sudarshana.core.config import VOLUME_PATH
+
+    return os.path.join(VOLUME_PATH, A2A_VISITS_DIRNAME)
+
+
 # --- reading them ------------------------------------------------------------
 
 
@@ -180,6 +194,24 @@ def load_visits(files) -> list[dict]:
         except ValueError:
             continue
     return sorted(visits, key=lambda v: v.get("time", ""))
+
+
+def read_dir(root: str, day: str = "") -> list[dict]:
+    """Every visit in a local visits folder (or one UTC day of it)."""
+    base = os.path.join(root, day) if day else root
+    paths = [
+        os.path.join(folder, name)
+        for folder, _, names in os.walk(base)
+        for name in names
+        if name.endswith(".json")
+    ]
+
+    def contents():
+        for path in paths:
+            with open(path, "rb") as f:
+                yield f.read()
+
+    return load_visits(contents())
 
 
 def report(visits: list[dict], recent: int = 20) -> str:

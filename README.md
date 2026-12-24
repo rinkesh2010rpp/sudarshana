@@ -131,7 +131,9 @@ All are on the same Modal app. `status-api` and `inbox-api` have CORS open to an
   never changes or delays a response; a failed lookup or write is skipped.
   To see the counts by source and the latest visits:
   `python scripts/a2a_visits.py` (`--recent 50`, `--day 2026-12-23`, or
-  `--json` for every visit).
+  `--json` for every visit). On the server runtime the same files go to
+  `<SUDARSHANA_DATA>/a2a-visits/` (`/data/a2a-visits/` when unset); read them
+  with `python scripts/a2a_visits.py --local`.
 
 ## What lives on the Volume (`sudarshana-files`, mounted at `/data`)
 
@@ -215,7 +217,7 @@ redeploy, and send yourself a message to confirm delivery.
 `src/sudarshana/infra/runtime/server/` runs the same agent on one ordinary Linux
 machine, with no Modal: one process, turns one at a time, the workspace in a
 local folder (`/data`, or `SUDARSHANA_DATA`), and the status/dedup/a2a stores in
-memory. You talk to it through a password-protected chat page at `/chat`, or a
+memory. A2A visits are logged to `a2a-visits/` in that folder. You talk to it through a password-protected chat page at `/chat`, or a
 test Telegram bot with `CHANNEL=telegram`. It was first used for a port test on
 2026-11-26. Read [what a copy can reach](#what-the-copy-can-and-cannot-reach) before you run one.
 

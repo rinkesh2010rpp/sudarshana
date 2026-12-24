@@ -135,3 +135,25 @@ def test_report_counts_by_source_and_lists_the_latest():
     assert "Seattle, US" in text
     assert "2026-12-22T08:00:00Z" not in text.split("Latest")[1]
     assert visits.report([]) == "No visits logged yet."
+
+
+def test_outside_modal_visits_go_to_the_workspace_folder(monkeypatch, tmp_path):
+    from sudarshana.core import config
+
+    monkeypatch.setattr(config, "VOLUME_PATH", str(tmp_path))
+    assert visits.local_visits_dir() == str(tmp_path / "a2a-visits")
+
+
+def test_the_server_runtime_logs_visits_to_a_folder_the_script_reads(monkeypatch, tmp_path):
+    from conftest import fake_deps
+    from sudarshana.infra.runtime.server import app as runtime
+
+    monkeypatch.setattr(server, "JEV_ENABLED", False)
+    root = str(tmp_path / "a2a-visits")
+    web = runtime.create_app(fake_deps(lambda name: DictKV()), lambda job: None, a2a_kv=DictKV(), save_visit=visits.save_to(root))
+    client = TestClient(web)
+    assert client.get("/a2a/.well-known/agent-card.json?src=reddit").status_code == 200
+    [visit] = visits.read_dir(root)
+    assert visit["source"] == "reddit" and visit["path"] == "/a2a/.well-known/agent-card.json"
+    assert visits.read_dir(root, visit["time"][:10]) == [visit]
+    assert visits.read_dir(root, "2000-01-01") == []
