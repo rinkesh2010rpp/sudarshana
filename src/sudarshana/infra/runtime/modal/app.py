@@ -57,6 +57,7 @@ from sudarshana.integrations.a2a import A2A_DICT_NAME
 from sudarshana.interfaces.a2a.server import create_a2a_app
 from sudarshana.interfaces.a2a.stores import A2A_TASKS_DICT_NAME
 from sudarshana.interfaces.a2a.turn import a2a_turn
+from sudarshana.interfaces.a2a.visits import A2A_VISITS_VOLUME_NAME, save_to
 from sudarshana.interfaces.http.control import create_control_app
 from sudarshana.interfaces.http.inbox import create_inbox_app
 from sudarshana.interfaces.http.status import create_status_app
@@ -244,10 +245,16 @@ def control_api():
 
 # --- A2A intake --------------------------------------------------------------
 # Sudarshana as an A2A agent. Like the Telegram webhook, the front door lives
-# outside the Sudarshana class: no Volume, no model, answers in milliseconds,
+# outside the Sudarshana class: no model, no sudarshana-files Volume (only the
+# visits one below), answers in milliseconds,
 # and spawns the turn into the single Sudarshana container. Tasks, webhook
 # settings and pending markers are in the sudarshana-a2a-tasks Dict.
 A2A_LABEL = "a2a"
+# Who visits the front door (interfaces/a2a/visits.py): one JSON file per
+# visit, on a Volume of its own, so the public endpoint never mounts
+# sudarshana-files. Version 2 is the Volume backend built for many files.
+A2A_VISITS_PATH = "/visits"
+a2a_visits_volume = modal.Volume.from_name(A2A_VISITS_VOLUME_NAME, create_if_missing=True, version=2)
 # Where callers reach the front door; the agent card advertises it. It is
 # this function's own Modal URL (in your workspace), unless A2A_PUBLIC_URL in
 # .env says otherwise. SITE_URL is the owner's public site, linked from the card.
@@ -270,6 +277,7 @@ def _a2a_secret() -> modal.Secret:
 @app.function(
     image=image,
     secrets=[_a2a_secret()],
+    volumes={A2A_VISITS_PATH: a2a_visits_volume},
     timeout=60,
     # Unbounded, a burst would each spin up a full-image container.
     max_containers=2,
@@ -288,6 +296,8 @@ def a2a_api():
         modal_kv(A2A_TASKS_DICT_NAME),
         lambda task_id, context_id, text, caller: Sudarshana().a2a_message.spawn(task_id, context_id, text, caller),
         public_url.rstrip("/") + "/",
+        # Who visits, with ?src= or IP and location (interfaces/a2a/visits.py).
+        save_visit=save_to(A2A_VISITS_PATH, a2a_visits_volume.commit),
     )
 
 

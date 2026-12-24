@@ -42,6 +42,7 @@ from sudarshana.infra.storage.local.stores import DictKV, LocalStorage
 from sudarshana.infra.storage.sqlite.checkpoints import SqliteCheckpoints
 from sudarshana.interfaces.a2a.server import create_a2a_app
 from sudarshana.interfaces.a2a.turn import a2a_turn
+from sudarshana.interfaces.a2a.visits import local_visits_dir, save_to
 from sudarshana.interfaces.http.status import create_status_app
 from sudarshana.interfaces.telegram.send import TelegramNotifier
 from sudarshana.interfaces.telegram.turn import telegram_turn
@@ -64,15 +65,17 @@ def make_deps(owner_notifier) -> Deps:
 
 
 def create_app(deps, enqueue, chat: WebChat | None = None, password: str = "",
-               a2a_kv=None, a2a_url: str = "") -> FastAPI:
+               a2a_kv=None, a2a_url: str = "", save_visit=None) -> FastAPI:
     """The HTTP side. `enqueue(job)` hands a turn to the worker; nothing
     here runs the model, so a request is answered in milliseconds. With a
     `chat`, the web chat is served; without one, the Telegram webhook. With
-    an `a2a_kv`, the A2A endpoint is served under /a2a/."""
+    an `a2a_kv`, the A2A endpoint is served under /a2a/, and with a
+    `save_visit` its visits are logged (interfaces/a2a/visits.py)."""
     web = FastAPI(title="sudarshana-server")
     if a2a_kv is not None:
         web.mount("/a2a", create_a2a_app(
-            a2a_kv, lambda *job: enqueue(("a2a", *job)), a2a_url or "http://127.0.0.1:8000/a2a/"))
+            a2a_kv, lambda *job: enqueue(("a2a", *job)), a2a_url or "http://127.0.0.1:8000/a2a/",
+            save_visit=save_visit))
 
     if chat is not None:
         if not password:
@@ -178,4 +181,7 @@ def main() -> None:
         print(f"[server] telegram: point the bot's webhook at <tunnel>/telegram (local port {port})")
     a2a_url = os.environ.get("A2A_PUBLIC_URL") or f"http://127.0.0.1:{port}/a2a/"
     print(f"[server] a2a: agent card at {a2a_url}.well-known/agent-card.json")
-    uvicorn.run(create_app(deps, jobs.put, chat, password, a2a_kv, a2a_url), host="127.0.0.1", port=port)
+    visits_dir = local_visits_dir()
+    print(f"[server] a2a visits: logged to {visits_dir}")
+    uvicorn.run(create_app(deps, jobs.put, chat, password, a2a_kv, a2a_url, save_to(visits_dir)),
+                host="127.0.0.1", port=port)

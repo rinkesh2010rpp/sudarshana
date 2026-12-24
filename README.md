@@ -121,6 +121,19 @@ All are on the same Modal app. `status-api` and `inbox-api` have CORS open to an
   (poll the task, or give a push-notification webhook), and the owner gets a
   short Telegram update. Tasks are kept in the `sudarshana-a2a-tasks` Dict;
   at most 5 can be waiting at once. The code is in `interfaces/a2a/`.
+  Every request (card fetches and messages alike) is logged once its
+  response has gone out, each visit as its own small JSON file on the
+  `sudarshana-a2a-visits` Volume (used only for visits; nothing expires).
+  Tag a link with `?src=<name>` (for example
+  `<A2A_PUBLIC_URL>.well-known/agent-card.json?src=reddit`) and the visit is
+  logged with that source and the time; any other request with the time, IP,
+  country and city (looked up at ipinfo.io), user agent and path. Logging
+  never changes or delays a response; a failed lookup or write is skipped.
+  To see the counts by source and the latest visits:
+  `python scripts/a2a_visits.py` (`--recent 50`, `--day 2026-12-23`, or
+  `--json` for every visit). On the server runtime the same files go to
+  `<SUDARSHANA_DATA>/a2a-visits/` (`/data/a2a-visits/` when unset); read them
+  with `python scripts/a2a_visits.py --local`.
 
 ## What lives on the Volume (`sudarshana-files`, mounted at `/data`)
 
@@ -204,7 +217,7 @@ redeploy, and send yourself a message to confirm delivery.
 `src/sudarshana/infra/runtime/server/` runs the same agent on one ordinary Linux
 machine, with no Modal: one process, turns one at a time, the workspace in a
 local folder (`/data`, or `SUDARSHANA_DATA`), and the status/dedup/a2a stores in
-memory. You talk to it through a password-protected chat page at `/chat`, or a
+memory. A2A visits are logged to `a2a-visits/` in that folder. You talk to it through a password-protected chat page at `/chat`, or a
 test Telegram bot with `CHANNEL=telegram`. It was first used for a port test on
 2026-11-26. Read [what a copy can reach](#what-the-copy-can-and-cannot-reach) before you run one.
 
