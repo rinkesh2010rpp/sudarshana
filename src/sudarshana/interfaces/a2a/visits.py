@@ -7,7 +7,8 @@ city that IP looks up to, and the caller's user agent. Both keep the time
 and the path.
 
 Each visit is its own small JSON file on a Volume used only for visits
-(`sudarshana-a2a-visits`), at `<YYYY-MM-DD>/<time>-<rand>.json`. Files on
+(`sudarshana-a2a-visits`), at `<YYYY-MM-DD>/<YYYYMMDDTHHMMSSZ>-<rand>.json`
+(no colons, so the names work on Windows too, and they sort by time). Files on
 a Volume never expire, and every file has its own name, so two containers
 never write the same one; a commit after each write makes it visible.
 
@@ -115,8 +116,11 @@ _commit_lock = threading.Lock()
 
 
 def visit_path(visit: dict) -> str:
-    """Where one visit's file goes, relative to the Volume's root."""
-    return f"{visit['time'][:10]}/{visit['time']}-{secrets.token_hex(4)}.json"
+    """Where one visit's file goes, relative to the Volume's root: its UTC
+    day's folder, then the time in compact form (no ':', which Windows
+    refuses in a file name) and a random ending."""
+    stamp = visit["time"].replace("-", "").replace(":", "")
+    return os.path.join(visit["time"][:10], f"{stamp}-{secrets.token_hex(4)}.json")
 
 
 def save_to(root: str, commit=None):

@@ -116,6 +116,9 @@ def test_each_visit_gets_its_own_file_and_reads_back(tmp_path):
     # Two visits in the same second still get two files, under their UTC day.
     assert len(files) == 3 and len(commits) == 3
     assert sorted(p.parent.name for p in files) == ["2026-12-22", "2026-12-22", "2026-12-23"]
+    # Names have no ':' (Windows refuses it) and still sort by time.
+    assert all(":" not in p.name for p in files)
+    assert sorted(p.name for p in files)[-1].startswith("20261223T090000Z-")
     (tmp_path / "2026-12-23" / "broken.json").write_text("{not json")
     loaded = visits.load_visits(p.read_bytes() for p in tmp_path.rglob("*.json"))
     assert [v.get("source") for v in loaded] == ["reddit", "reddit", None]
