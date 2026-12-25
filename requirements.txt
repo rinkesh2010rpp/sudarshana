@@ -3,7 +3,8 @@ requests
 python-dotenv
 # status-api and inbox-api web endpoints.
 fastapi[standard]
-deepagents>=0.7.22
+# core/context.py extends the compaction hooks. Run tests/test_context.py on upgrades.
+deepagents==0.7.46
 langchain-openai
 # ChatOpenRouter — keeps the model's reasoning on each AIMessage and sends it
 # back on later calls (see the USE_OPENROUTER branch in build_agent(), core/agent.py).

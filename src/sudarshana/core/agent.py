@@ -91,14 +91,15 @@ def build_agent(deps) -> Agent:
     from deepagents.middleware.memory import MemoryMiddleware
     from deepagents.middleware.skills import SkillsMiddleware
     from deepagents.middleware.summarization import SummarizationMiddleware
+    from sudarshana.core.context import ContextSummarizationMiddleware
     from langchain_core.tools import tool
 
-    # Appends state.md and the knowledge index to the compiled system
+    # Append only the knowledge index to the compiled system
     # message. The small custom template keeps per-call cost low (the
     # default MEMORY_SYSTEM_PROMPT is ~1.6k tokens, geared to AGENTS.md).
     #
     # Stock MemoryMiddleware loads once per thread, which on the
-    # checkpointed thread would pin the first state.md forever, so reload
+    # checkpointed thread would pin the first index forever, so reload
     # every turn. Upstream bug: langchain-ai/deepagents#6122 — drop this
     # subclass once a release fixes it.
     class FreshMemoryMiddleware(MemoryMiddleware):
@@ -109,16 +110,10 @@ def build_agent(deps) -> Agent:
     memory_middleware = FreshMemoryMiddleware(
         backend=FilesystemBackend(root_dir="/"),
         sources=[
-            f"{VOLUME_PATH}/memory/state.md",
             f"{VOLUME_PATH}/memory/knowledge/index.md",
         ],
         add_cache_control=False,  # Anthropic-only
-        system_prompt=(
-            "--- where I am right now (from /data/memory/state.md, "
-            "refreshed each cycle; the canonical files "
-            "roadmap store/docs/VISION/logs always win on disagreement) "
-            "---\n{agent_memory}"
-        ),
+        system_prompt="[Static Context]\nKnowledge index (/data/memory/knowledge/index.md)\n{agent_memory}",
     )
 
     # Skills library at /data/skills/ (README.md there documents the
@@ -417,11 +412,11 @@ def build_agent(deps) -> Agent:
         artifacts_root=VOLUME_PATH,
     )
 
-    def summarization():
+    def summarization(middleware=ContextSummarizationMiddleware):
         # Replaces the built-in one by name. Compacts the thread at ~70K
         # tokens on OpenRouter, 60% of the window on a self-hosted server, and
         # keeps the last ~8K.
-        return SummarizationMiddleware(
+        return middleware(
             models.summarizer(),
             backend=backend,
             trigger=("tokens", models.summarize_at),
@@ -467,7 +462,7 @@ def build_agent(deps) -> Agent:
     # general-purpose subagent, which has search_web and execute too, so
     # declare it with its own. A declared subagent gets the main agent's
     # model and tools but not its middleware.
-    subagent_middleware = [*fallback, summarization(), TodoListMiddleware()]
+    subagent_middleware = [*fallback, summarization(SummarizationMiddleware), TodoListMiddleware()]
     if TOOL_SCREEN_ENABLED:
         taster = _build_tool_screen()  # one instance, shared by both
         main_middleware.append(taster)
@@ -483,6 +478,25 @@ def build_agent(deps) -> Agent:
         backend=backend,
     )
     return agent
+
+
+def _current_status(deps) -> str:
+    """Append one snapshot per turn so state edits leave the cached history intact."""
+    sections = [f"[Dynamic Context]\nCurrent time: {_timestamp()}"]
+    try:
+        state = (Path(VOLUME_PATH) / "memory" / "state.md").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        state = ""
+    except (OSError, UnicodeError):
+        state = "(could not read state.md)"
+    if inbox := _inbox_intake_context():
+        sections.append(f"Visitor inbox intake:\n{inbox}")
+    if asks := _asks_context(deps):
+        sections.append(asks)
+    sections.append(_roadmap_context())
+    if state:
+        sections.append(f"[Current State]\n{state}")
+    return "\n\n".join(sections)
 
 
 def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = None,
@@ -502,23 +516,7 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
 
     invoke_input = {
         "messages": [
-            # Current time goes in a fresh system message per call; baked
-            # into the compiled system_prompt it would go stale. Kept as-is
-            # until a better mechanism turns up.
-            {
-                "role": "system",
-                "content": f"Current time: {_timestamp()}",
-            },
-            # Visitor inbox items, every cycle; adds nothing when idle.
-            *([] if not (_icc := _inbox_intake_context()) else [
-                {"role": "system", "content": f"Visitor inbox intake:\n{_icc}"}
-            ]),
-            # Open asks to the owner, every turn; adds nothing when none.
-            *([] if not (_acx := _asks_context(agent.deps)) else [
-                {"role": "system", "content": _acx}
-            ]),
-            # The roadmap's focus initiative, current task and handoff.
-            {"role": "system", "content": _roadmap_context()},
+            {"role": "system", "content": _current_status(agent.deps)},
             {"role": "user", "content": message},
         ]
     }
