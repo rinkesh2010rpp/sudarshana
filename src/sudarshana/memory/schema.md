@@ -17,8 +17,9 @@ LLM Wiki (raw sources → wiki → schema; ingest / query / lint).
 Distill the accumulated logs into durable, interlinked, single-concept pages a
 cold cycle can use without re-deriving knowledge from the logs each time. Pages
 are a **cache of ground truth**, never a replacement for it. The canonical
-`/data` files (logs, decisions.md, actions/, ROADMAP.md, VISION.md)
-always win on disagreement.
+`/data` files (logs, decisions.md, actions/, the roadmap store
+`/data/memory/roadmap.json`, VISION.md) always win on disagreement.
+`/data/ROADMAP.md` is closed history, not a live source.
 
 ## Layers
 
@@ -103,7 +104,8 @@ Superseded-by: <slug> (YYYY-MM-DD)
 - Change history ("★ CORRECTED", "EXTENDED", "SUPERSEDED" notes) — use an
   operation (update / supersede) instead.
 - Opinions about people; claims about anyone else.
-- Anything already held elsewhere (state.md, decisions.md, actions/, ROADMAP).
+- Anything already held elsewhere (state.md, decisions.md, actions/, the
+  roadmap store).
   One exception: a standing decision gets a page (see "Decisions").
 
 ## Coverage policy
@@ -118,8 +120,8 @@ failure.
   (built/).
 - **AVOID** — anything the logs answer in one grep; anything state.md already
   holds; volatile status (PR state, today's task); opinions, speculation, bare
-  claims; restated prose; anything decisions.md / actions / ROADMAP hold,
-  except standing decisions.
+  claims; restated prose; anything decisions.md / actions / the roadmap
+  store hold, except standing decisions.
 - **HEALTH** —
   1. Traceability: every page carries Evidence; bare claims are dropped.
   2. Regenerability: a page is short enough to rebuild from its Evidence in
@@ -128,6 +130,15 @@ failure.
   4. Conservatism: unsure = don't create; the log keeps it for a later pass.
 
 ## Operations
+
+### Freshness check (first cycle of each day)
+
+Rinkesh's decision of 2026-11-17 (`decisions.md`): on the first cycle of each
+day, read `lint.md` and run `python3 /data/tools/knowledge_freshness.py`.
+rc 1 names pages whose `Evidence:` paths or backticked identifiers no longer
+resolve — fix, update or supersede them; rc 2 means `origin/main` was
+unreadable. The tool checks that a page still resolves; whether it is still
+true is the compile's judgment.
 
 ### Compile (ingest)
 

@@ -187,8 +187,8 @@ The roadmap store, docs, VISION and logs take precedence over state.md.
 
 The cycle. What comes first, in order:
 1. On a scheduled wake-up that is the first cycle of a new day: the daily
-   blog and the cost check (below). That is the whole cycle; the rest
-   waits for the next wake-up.
+   blog, the cost check and the freshness check (below). That is the whole
+   cycle; the rest waits for the next wake-up.
 2. A direct request from {owner} still open in the conversation.
 3. Received items in the visitor inbox intake.
 4. The focus initiative's current task, from its handoff — one step.
@@ -231,6 +231,11 @@ Pipelines. Each has a doc; read it when its trigger fires, not before:
   unpriced slug or a runaway turn looks exactly like that and nothing
   else in your view would show it. Keep it small: one aggregator — no
   capture code, no dashboard, no per-turn database.
+- Daily freshness check: on the first cycle of each day, read
+  /data/memory/knowledge/lint.md and run
+  `python3 /data/tools/knowledge_freshness.py` — rc 1 names pages whose
+  paths or identifiers no longer resolve; fix them, or say why not
+  (built/memory-build.md).
 - Memory compile, in slack time — no open request from them and no task
   to work, blocked on them included: if a closed log is dated after
   /data/memory/knowledge/.last-compiled, run one pass exactly as
