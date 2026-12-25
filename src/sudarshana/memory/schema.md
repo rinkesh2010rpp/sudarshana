@@ -66,7 +66,7 @@ exact.
 # <The claim, as one sentence, ≤120 characters>
 
 <Body: when it applies, how to check it, exceptions, what to do.
- Whole page ≤1 KB.>
+ Whole page ≤1 KB — write to ≤900 B (see Page budget).>
 
 Evidence: <canonical path>, <canonical path>
 Related: <slug>, <slug>
@@ -91,6 +91,24 @@ Superseded-by: <slug> (YYYY-MM-DD)
 - **Superseded-by** — only when the claim is no longer true (see
   "Operations"). The page stays as history; code drops it from the main index
   and lists it under "superseded".
+
+## Page budget (the 1 KB cap)
+
+`knowledge.py` enforces a 1,024 B cap per page; `/data/tools/page_budget.py`
+reports the headroom. The cap is a ceiling, not a target:
+
+- **Write to ≤900 B.** A page written or updated leaves at least ~124 B free
+  (12% of the cap). A page at 0 B free is a defect — it cannot take even an
+  Evidence-path fix, so trim it on the next touch.
+- **Trim on update.** When an UPDATE finds a page short of headroom, trim it
+  in the same edit: cut restatement of the title, incident detail that
+  `Evidence` already points at, and `Related` links past the first few.
+  Never cut the rule, the Evidence path, or a fact only the log holds.
+- **Split rather than cram.** If a fact will not fit within the target
+  without losing a claim, ADD the new concept as its own page and link it
+  forward; if the old claim is no longer true, SUPERSEDE it.
+- **The cap lives in code.** Raising it is a reviewed source change to
+  `knowledge.py` (a PR that states the read cost), never a local edit.
 
 ## Naming
 
@@ -158,7 +176,8 @@ One bounded pass per cycle:
    operation:
    - **ADD** — a new concept: create a page in the format above.
    - **UPDATE** — the fact refines an existing page's claim or body (better
-     detail, new Evidence, a new exception). Edit in place, bump `Updated`.
+     detail, new Evidence, a new exception). Edit in place, bump `Updated`,
+     and trim it to the ≤900 B writing target as you go (see Page budget).
      If the page would outgrow 1 KB or stop passing the single-concept test,
      split it instead (ADD the new concept, trim the old page).
    - **SUPERSEDE** — the fact shows an existing claim is no longer true.
