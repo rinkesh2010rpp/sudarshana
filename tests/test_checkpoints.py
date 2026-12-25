@@ -503,3 +503,40 @@ def test_a_killed_turn_leaves_its_steps_in_the_volume_file(tmp_path):
     graph.invoke({"messages": [HumanMessage("run the gate")]}, config=THREAD, durability="sync")
 
     assert seen[0] >= 2 and seen[1] == "c1", seen
+
+
+def test_current_status_refreshes_each_turn(monkeypatch, tmp_path):
+    from sudarshana.core import agent
+
+    monkeypatch.setattr(agent, "VOLUME_PATH", str(tmp_path))
+    monkeypatch.setattr(agent, "_timestamp", lambda: "now")
+    monkeypatch.setattr(agent, "_roadmap_context", lambda: "roadmap")
+    monkeypatch.setattr(agent, "_inbox_intake_context", lambda: "")
+    monkeypatch.setattr(agent, "_asks_context", lambda deps: "")
+    graph = _Graph()
+    calls = []
+    invoke = graph.invoke
+
+    def capture(data, **kwargs):
+        calls.append(data["messages"])
+        return invoke(data, **kwargs)
+
+    monkeypatch.setattr(graph, "invoke", capture)
+    _run(monkeypatch, graph, _FakeCheckpoints())
+    assert calls[0] == [
+        {"role": "system", "content": "[Dynamic Context]\nCurrent time: now\n\nroadmap"},
+        {"role": "user", "content": "hello"},
+    ]
+    state = tmp_path / "memory" / "state.md"
+    state.parent.mkdir()
+    state.write_text("first snapshot", encoding="utf-8")
+    monkeypatch.setattr(agent, "_inbox_intake_context", lambda: "visitor")
+    monkeypatch.setattr(agent, "_asks_context", lambda deps: "owner asks")
+    status = agent._current_status(None)
+    assert status.endswith("roadmap\n\n[Current State]\nfirst snapshot")
+    for part in ("first snapshot", "visitor", "owner asks", "roadmap", "Current time: now"):
+        assert status.count(part) == 1
+    state.write_text("updated snapshot", encoding="utf-8")
+    refreshed = agent._current_status(None)
+    assert "updated snapshot" in refreshed
+    assert "first snapshot" not in refreshed

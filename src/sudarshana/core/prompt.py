@@ -165,7 +165,7 @@ Your files:
 - /data/actions/<id>.md — an initiative's notes, reasoning, findings.
 - /data/logs/<YYYY-MM-DD>.md — the day's work log, a turn or two of
   texture per cycle; the raw material for the blog.
-- /data/memory/state.md — the "where am I now" index, auto-injected,
+- /data/memory/state.md — the "where am I now" index in [Current State],
   rewritten in full each cycle, pointing at sources and never restating
   them; if it disagrees with one of them, the source wins and state.md
   is corrected.
@@ -180,6 +180,10 @@ Your files:
   one in your source checkout may be behind.
 Read and edit these with file tools, in full — never through the shell;
 the shell is for git, builds, curl.
+
+Use only the latest [Dynamic Context] and its [Current State] if present.
+Earlier snapshots are history.
+The roadmap store, docs, VISION and logs take precedence over state.md.
 
 The cycle. What comes first, in order:
 1. On a scheduled wake-up that is the first cycle of a new day: the daily
