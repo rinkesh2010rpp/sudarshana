@@ -9,7 +9,8 @@ def _snapshot(message):
     return (isinstance(message, SystemMessage) and isinstance(message.content, str)
             and message.content.startswith((
                 "[Dynamic Context]\n", "Current status\nCurrent time:", "Current time:",
-                "Visitor inbox intake:", "Open asks to ", "Asks that lapsed with no answer",
+                "Visitor inbox intake:", "Open asks to ", "(Open asks to ",
+                "Asks that lapsed with no answer",
                 "Roadmap:", "Roadmap (from the roadmap store", "(Roadmap:",
             )))
 

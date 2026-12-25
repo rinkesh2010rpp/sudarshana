@@ -12,7 +12,7 @@ def snapshot(label):
     return SystemMessage(f"[Dynamic Context]\n{label}\n\n[Current State]\nstate {label}")
 
 
-@pytest.mark.parametrize("cutoff", [2, 7])
+@pytest.mark.parametrize("cutoff", [2, 8])
 def test_compaction_and_replay(monkeypatch, cutoff):
     model = FakeListChatModel(responses=["ok"])
     middleware = ContextSummarizationMiddleware(model, backend=None, keep=("messages", 2))
@@ -32,6 +32,7 @@ def test_compaction_and_replay(monkeypatch, cutoff):
     user = HumanMessage("[Dynamic Context]\nactual user text")
     active = snapshot("active")
     raw = [SystemMessage("Current time: old"), HumanMessage("first"), AIMessage("reply"),
+           SystemMessage("(Open asks to Owner: the list could not be read this turn.)"),
            snapshot("old"), user, active, HumanMessage("latest request"),
            AIMessage("", tool_calls=[dict(name="test", args={}, id="t")]),
            ToolMessage("result", tool_call_id="t")]
