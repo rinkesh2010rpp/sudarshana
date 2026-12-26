@@ -19,7 +19,6 @@ cold cycle can use without re-deriving knowledge from the logs each time. Pages
 are a **cache of ground truth**, never a replacement for it. The canonical
 `/data` files (logs, decisions.md, actions/, the roadmap store
 `/data/memory/roadmap.json`, VISION.md) always win on disagreement.
-`/data/ROADMAP.md` is closed history, not a live source.
 
 ## Layers
 

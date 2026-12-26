@@ -268,8 +268,10 @@ def test_no_cap_and_no_cycle_counting(mod):
 
 # --- the per-turn note and a broken store ----------------------------------------
 
-def test_empty_store_asks_for_the_migration(mod):
-    assert "store is empty" in mod._roadmap_context(now=T0)
+def test_empty_store_prompts_for_a_new_initiative(mod):
+    note = mod._roadmap_context(now=T0)
+    assert "no open initiatives" in note and "create_initiative" in note
+    assert "ROADMAP.md" not in note
 
 
 def test_focus_shows_objective_task_queue_and_cycle(mod):

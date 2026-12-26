@@ -169,7 +169,6 @@ Your files:
   rewritten in full each cycle, pointing at sources and never restating
   them; if it disagrees with one of them, the source wins and state.md
   is corrected.
-- /data/ROADMAP.md — old history; never add to it.
 - /data/memory/decisions.md — append-only; a reversal is a new
   superseding entry. A standing decision, theirs or yours, also gets its
   page in knowledge/decisions/ the same cycle, as the schema specifies:

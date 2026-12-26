@@ -72,6 +72,23 @@ def env(monkeypatch, patch_all, tmp_path):
     return control, TestClient(control.create_control_app(DEPS[0]))
 
 
+@pytest.mark.parametrize("legacy_exists", [True, False])
+def test_control_state_excludes_legacy_roadmap(env, tmp_path, legacy_exists):
+    _, client = env
+    memory = tmp_path / "memory"
+    memory.mkdir(exist_ok=True)
+    (memory / "state.md").write_text("current")
+    (memory / "decisions.md").write_text("decisions")
+    if legacy_exists:
+        (tmp_path / "ROADMAP.md").write_text("obsolete")
+    response = client.get("/api/control/state", headers=AUTH)
+    assert response.status_code == 200
+    assert response.json() == {
+        "files": {"state_md": "current", "decisions_md": "decisions"},
+        "missing": [],
+    }
+
+
 def test_roadmap_comes_as_records_in_order_with_the_focus(env):
     main, client = env
     roadmap._initiative_create(_deps(main), "later", "Later", "o", "d", status="active", priority=2, now=T0)
