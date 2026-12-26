@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 import os
-import subprocess
 from zoneinfo import ZoneInfo
 
 from sudarshana.core.config import OWNER_TIMEZONE, VOLUME_PATH
@@ -52,11 +51,11 @@ def _build(root: Path, *, force: bool, day: str = "") -> int:
     from .freshness import check_references
     try:
         findings = check_references(records, root.parent.parent)
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         code = 2
         snapshot = (
-            f"incomplete\nSource scan unavailable ({type(exc).__name__}). "
-            "Retry after checking origin/main and local sources."
+            f"incomplete\nFile check unavailable ({type(exc).__name__}). "
+            "Check local filesystem access before retrying."
         )
     else:
         code = int(bool(findings))

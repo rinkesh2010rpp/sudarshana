@@ -113,14 +113,13 @@ Use `+` for ADD, `~` for UPDATE, `⤳` for the superseded slug and `=` for the N
 
 Read both sections of `/data/memory/knowledge/lint.md`. Code runs structural and reference checks together before the first eligible hourly turn each local day and after page edits at turn end. A manual rebuild also checks both. Never edit `lint.md` or `index.md` directly.
 
-Check the report timestamp and last scheduled date. If today's scheduled check is missing or the scan is incomplete, report the gap. Missing source access is not evidence that a claim is false. A clean report cannot establish that a claim is true.
+Check the report timestamp and last scheduled date. If today's scheduled check is missing or the scan is incomplete, report the gap. The reference check only verifies local file existence. Check the evidence itself before deciding whether a claim still holds.
 
 | Finding | Action |
 |---|---|
 | Missing or misleading title | Read the sources and repeat the title-only test. |
 | Oversized page or embedded history | Keep essential conditions and evidence. Remove narrative or split independent claims. |
 | Missing evidence, dates or broken paths | Trace the original record. Repair verified references and dates only. Flag unsupported claims without inventing evidence. |
-| Missing identifier | Check for a rename, move or removal. Compare the cited version with current behavior before updating or superseding. |
 | Duplicate slug | Compare claims, consolidate duplicates or rename unrelated pages. Repair affected links. |
 | Broken or excessive links | Keep the strongest valid dependencies and verify replacement targets. |
 | Orphan | Look for meaningful connections or overlap. Leave an independent claim unlinked and explain the warning when appropriate. |

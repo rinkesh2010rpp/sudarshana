@@ -160,9 +160,10 @@ both checks before the agent starts, even if only the sources changed.
 
 `memory/knowledge/lint.md` reports both checks from the same parsed pages.
 An edit or manual rebuild leaves the daily schedule intact.
-The scanner uses the local `sudarshana` checkout's `origin/main` without fetching,
-plus available Python tools and gateway JS/JSX under the data root. It checks
-recognizable paths and identifier mentions. The agent evaluates the claims.
+The scanner checks whether cited files exist locally. It reads paths from
+`Evidence:` and backticked file references, including paths in the local
+application and gateway checkouts. It does not inspect Git or source contents.
+The agent evaluates whether the evidence still supports the claim.
 
 To refresh the report after repairs, run
 `python -m sudarshana.memory.knowledge.freshness` with the runtime's data root.

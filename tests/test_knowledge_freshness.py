@@ -1,6 +1,5 @@
 """Exercise the scheduled and manual checks against disposable local data."""
 from datetime import datetime, timezone
-import subprocess
 
 import pytest
 
@@ -22,30 +21,14 @@ def root(tmp_path, monkeypatch):
     return folder
 
 
-def test_scan_uses_origin_main_and_local_tools(root, tmp_path):
-    repo = tmp_path / "sudarshana"
-    src = repo / "src/sudarshana"
-    src.mkdir(parents=True)
-    (src / "job.py").write_text("def run_job(): pass")
-    (src / "other.py").write_text("another_name = 1")
-
-    def git(*args):
-        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-
-    git("init")
-    git("add", "src")
-    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-        "-c", "commit.gpgsign=false", "commit", "-m", "fixture")
-    git("update-ref", "refs/remotes/origin/main", "HEAD")
-    (src / "job.py").write_text("missing_token = 1")
-    for name, body in [("tools/example.py", "tool_name = 1"),
-                       ("sudarshana-gateway/src/app.jsx", "function renderApp() {}")]:
+def test_scan_checks_only_cited_files_without_a_repository(root, tmp_path):
+    for name in ("sudarshana/src/sudarshana/job.py", "memory/decisions.md", "tools/example.py"):
         path = tmp_path / name
-        path.parent.mkdir(parents=True)
-        path.write_text(body)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
     page = root / "concepts/test.md"
     with page.open("a", encoding="utf-8") as f:
-        f.write("`another_name` `tool_name` `renderApp()` `edit_file`\n"
+        f.write("Evidence: decisions.md (12-25), absent.md\n"
                 "`/about.html` `assets/*.js` `posts/<slug>.md` `python /data/tools/example.py`\n"
                 "`tools/gone.py` `https://example.org/guide.md`")
     assert knowledge.refresh_references() == 1
@@ -53,15 +36,25 @@ def test_scan_uses_origin_main_and_local_tools(root, tmp_path):
     assert "3 findings" in lint
     assert "missing path logs/missing.md" in lint
     assert "missing path tools/gone.py" in lint
-    assert "missing identifier missing_token" in lint
+    assert "missing path absent.md" in lint
+    assert "missing_token" not in lint and "run_job" not in lint
     assert "orphan" in lint
     assert "missing_token" not in (root / "index.md").read_text(encoding="utf-8")
+    for name in ("logs/missing.md", "tools/gone.py", "absent.md"):
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    assert knowledge.refresh_references(force=True) == 0
 
 
-def test_unreadable_checkout_reports_incomplete_and_can_retry(root, monkeypatch):
+def test_unreadable_filesystem_reports_incomplete_and_can_retry(root, monkeypatch):
+    def unavailable(token, data):
+        raise PermissionError()
+
+    monkeypatch.setattr(freshness, "resolves", unavailable)
     assert knowledge.refresh_references() == 2
     assert "References — incomplete" in (root / "lint.md").read_text(encoding="utf-8")
-    monkeypatch.setattr(freshness, "check_references", lambda pages, data: [])
+    monkeypatch.setattr(freshness, "resolves", lambda token, data: True)
     assert knowledge.refresh_references(force=True) == 0
     assert "No missing references." in (root / "lint.md").read_text(encoding="utf-8")
 
