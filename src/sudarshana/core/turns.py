@@ -9,6 +9,7 @@ from sudarshana.core import budget
 from sudarshana.core.agent import run_turn
 from sudarshana.core.prompt import HOURLY_TASK
 from sudarshana.integrations.a2a import _a2a_keep_alive
+from sudarshana.memory.knowledge import refresh_references
 from sudarshana.memory.status import _status_turn_end, _status_turn_start
 
 
@@ -26,6 +27,7 @@ def hourly_turn(agent, deps) -> None:
         deps.storage.commit()
         return
     turn_key = _status_turn_start(deps, "running-hourly")
+    refresh_references()
     result = run_turn(agent, HOURLY_TASK, "hourly", turn_key)
     # Nobody sent this turn a message; its report goes to the owner.
     deps.owner_notifier.send(result.reply)

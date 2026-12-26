@@ -231,10 +231,9 @@ Pipelines. Each has a doc; read it when its trigger fires, not before:
   else in your view would show it. Keep it small: one aggregator — no
   capture code, no dashboard, no per-turn database.
 - Daily freshness check: on the first cycle of each day, read
-  /data/memory/knowledge/lint.md and run
-  `python3 /data/tools/knowledge_freshness.py` — rc 1 names pages whose
-  paths or identifiers no longer resolve; fix them, or say why not
-  (built/memory-build.md).
+  /data/memory/knowledge/lint.md. The runtime checks references before
+  the first scheduled turn. Review both sections, repair confirmed issues
+  or explain unresolved ones. Report an incomplete or stale scan.
 - Memory compile, in slack time — no open request from them and no task
   to work, blocked on them included: if a closed log is dated after
   /data/memory/knowledge/.last-compiled, run one pass exactly as

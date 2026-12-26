@@ -93,7 +93,7 @@ Superseded-by: <slug> (YYYY-MM-DD)
 
 ## Page budget (the 1 KB cap)
 
-`knowledge.py` enforces a 1,024 B cap per page; `/data/tools/page_budget.py`
+`knowledge/lint.py` flags pages over 1,024 B; `/data/tools/page_budget.py`
 reports the headroom. The cap is a ceiling, not a target:
 
 - **Write to ≤900 B.** A page written or updated leaves at least ~124 B free
@@ -107,7 +107,7 @@ reports the headroom. The cap is a ceiling, not a target:
   without losing a claim, ADD the new concept as its own page and link it
   forward; if the old claim is no longer true, SUPERSEDE it.
 - **The cap lives in code.** Raising it is a reviewed source change to
-  `knowledge.py` (a PR that states the read cost), never a local edit.
+  `knowledge/lint.py` (a PR that states the read cost), never a local edit.
 
 ## Naming
 
@@ -150,12 +150,11 @@ failure.
 
 ### Freshness check (first cycle of each day)
 
-Rinkesh's decision of 2026-11-17 (`decisions.md`): on the first cycle of each
-day, read `lint.md` and run `python3 /data/tools/knowledge_freshness.py`.
-rc 1 names pages whose `Evidence:` paths or backticked identifiers no longer
-resolve — fix, update or supersede them; rc 2 means `origin/main` was
-unreadable. The tool checks that a page still resolves; whether it is still
-true is the compile's judgment.
+The runtime checks references before the first eligible scheduled turn each
+day. Read both sections of `lint.md`. Structural issues refresh on edits.
+Reference findings describe the dated scan. Verify missing paths and identifiers
+against the source before updating or superseding claims. Report incomplete
+checks separately. A resolved reference cannot establish that a claim is true.
 
 ### Compile (ingest)
 

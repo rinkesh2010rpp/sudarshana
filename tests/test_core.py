@@ -47,7 +47,7 @@ def test_prompt_points_at_the_schema_that_shipped_with_the_code():
 
     from sudarshana.memory import knowledge
 
-    shipped = Path(knowledge.__file__).resolve().with_name("schema.md")
+    shipped = Path(knowledge.__file__).resolve().parents[1] / "schema.md"
     assert Path(prompt.SCHEMA_PATH) == shipped and shipped.is_file()
     rendered = prompt.render_system_prompt("Telegram")
     assert prompt.SCHEMA_PATH in rendered

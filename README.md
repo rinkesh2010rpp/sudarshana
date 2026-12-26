@@ -150,6 +150,26 @@ All are on the same Modal app. `status-api` and `inbox-api` have CORS open to an
 | `budget/tanks.json`, `budget/events.jsonl` | The spend tanks' balances, and the latest skips, throttles and blocks (shown on `/control`). |
 | `sudarshana/`, `sudarshana-gateway/` | The agent's working checkouts of its repos. |
 
+### Knowledge checks
+
+The [knowledge package](src/sudarshana/memory/knowledge/) shares a Markdown
+parser across the title index, structural lint and reference checks. Turn-end
+maintenance refreshes the index and structural findings when pages change.
+The first budget-approved hourly turn each day (`OWNER_TIMEZONE`) also checks
+references before the agent runs. Both runtimes use the same hook.
+
+`memory/knowledge/lint.md` keeps the current structural findings and the last
+dated reference snapshot. Later edits preserve that snapshot until the next scan.
+The scanner uses the local `sudarshana` checkout's `origin/main` without fetching,
+plus available Python tools and gateway JS/JSX under the data root. It checks
+recognizable paths and identifier mentions. The agent evaluates the claims.
+
+To refresh the report after repairs, run
+`python -m sudarshana.memory.knowledge.freshness` with the runtime's data root.
+Exit 0 means no missing references, 1 means findings, and 2 means the check
+could not complete. An incomplete scan is recorded separately and can be
+retried manually or on the next local day. Index size is informational.
+
 ## Configuration
 
 Secrets come from a local `.env` through `modal.Secret.from_dotenv()`. The

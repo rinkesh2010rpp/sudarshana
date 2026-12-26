@@ -40,6 +40,7 @@ def env(monkeypatch):
 
     monkeypatch.setattr(tg_turn, "run_turn", fake_run_turn)
     monkeypatch.setattr(turns, "run_turn", fake_run_turn)
+    monkeypatch.setattr(turns, "refresh_references", lambda: 0)
     monkeypatch.setattr(tg_turn, "TelegramNotifier", _Telegram)
     monkeypatch.setattr(tg_turn, "_agents_command", lambda a2a, text: f"agents: {text}")
     monkeypatch.setattr(turns, "_a2a_keep_alive", lambda store: events.append(("keep_alive",)))
@@ -86,9 +87,11 @@ def test_a_step_limit_is_recorded_as_such(env):
 def test_the_hourly_turn_reports_to_the_owner(env, monkeypatch):
     deps, events, sent, _ = env
     monkeypatch.setattr(budget, "RESERVE", {})  # new tanks start at $0
+    monkeypatch.setattr(turns, "refresh_references", lambda: events.append(("freshness",)) or 2)
     turns.hourly_turn(_Agent(), deps)
     assert events[0] == ("keep_alive",)
-    (_, message, trigger, key) = events[1]
+    assert events[1] == ("freshness",)
+    (_, message, trigger, key) = events[2]
     assert trigger == "hourly" and message == turns.HOURLY_TASK
     assert _record(deps, key)["state"] == "running-hourly"
     assert deps.owner_notifier.sent == [f"reply to {turns.HOURLY_TASK}"]
