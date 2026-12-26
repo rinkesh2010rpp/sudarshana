@@ -7,10 +7,7 @@ from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 from sudarshana.memory.asks import _utcnow
 
 # --- roadmap: initiatives and their tasks, owned by code ----------------------
-# ROADMAP.md grew to ~1,100 lines of prose where an initiative's status was the
-# word in its heading ("Active", "Declined"), and /control could only serve the
-# file raw. Every cycle also began by reading it to decide what to work on.
-# So the structure moves into a store only the roadmap tools write:
+# Only the roadmap tools write the store:
 #   roadmap -> initiatives (objective, done_when, status, doc)
 #           -> tasks (title, done_when, status, handoff, deliverables)
 # The prose stays in each initiative's doc, /data/actions/<id>.md, which the
@@ -461,12 +458,6 @@ def _roadmap_context(now=None) -> str:
 
 def _roadmap_context_unsafe(now=None) -> str:
     items = _roadmap_load()
-    if not items:
-        return (
-            "Roadmap: the store is empty. Until it holds your initiatives, "
-            "/data/ROADMAP.md is still where they are — migrate them (see 'The roadmap' "
-            "in your instructions) as this cycle's work."
-        )
     open_ = [i for i in _rm_sorted(items) if i["status"] in INITIATIVE_OPEN]
     if not open_:
         return f"Roadmap: no open initiatives. Propose one (create_initiative) and put it to {OWNER_NAME}."

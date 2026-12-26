@@ -387,7 +387,6 @@ def create_control_app(deps):
         files = {
             "state_md": _os.path.join(MEMORY_DIR, "state.md"),
             "decisions_md": _os.path.join(MEMORY_DIR, "decisions.md"),
-            "roadmap_md": _os.path.join(VOLUME_PATH, "ROADMAP.md"),
         }
         out, missing = {}, []
         for key, path in files.items():
