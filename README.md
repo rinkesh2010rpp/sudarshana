@@ -87,7 +87,7 @@ Other agent ──► a2a_api ──spawn──► a2a_message ─────�
 | Model | Built in `core/models.py`. OpenRouter through `ChatOpenRouter` (`USE_OPENROUTER=1`, `OPENROUTER_MODEL`): reasoning is sent back on later calls, and there is no provider pinning. With `USE_SELF_HOSTED=1`, a self-hosted llama.cpp server (Bonsai 2.5 today) is the main model and OpenRouter takes any call it fails (`ModelFallbackMiddleware`, also on the subagent and the summarizer). The self-hosted client keeps the model's reasoning for the logs but never sends it back (the prompt stays append-only, so Bonsai never re-reads past dropped thinking), trusts only `LLM_CA_CERT`, moves mid-thread system messages to user notes (Qwen-family templates refuse them), and shrinks the context limits to the server's window. |
 | Backend | `LocalShellBackend` rooted at `/data`. The shell env is `os.environ` minus the model/telegram/webhook secrets (`SHELL_WITHHELD_SECRETS`) and every `MODAL_*` variable, so `modal` commands there have no access and the agent can't deploy itself; `GITHUB_TOKEN` and the other system vars stay. This only blocks a naive env dump — the parent process still holds the secrets (readable via `/proc`), so it is not isolation. Middleware artifacts also go to the Volume. |
 | Memory | `/data/memory/state.md` and the knowledge `index.md` are reloaded into the system message on every turn. |
-| Skills | `/data/skills/` is rescanned on every turn. |
+| Skills | The agent scans `/data/skills/` and bundled skills each turn. Bundled skills take precedence on name conflicts. |
 | Todos | `write_todos` (`TodoListMiddleware`). |
 | Summarization | Compacts the thread and keeps the last ~8K. On OpenRouter alone: at ~70K, profile capped at 128K input. On the self-hosted server: at 60% of `LLM_CONTEXT_TOKENS`, capped at 90%. |
 | Checkpointer | `SqliteSaver`, one thread (`sudarshana`). The messages are a LangGraph delta channel: each checkpoint stores the new messages, and every 50 updates one stores a full copy. The live file is `/data/checkpoints.db` on the Volume, written after every step, so a turn killed at the timeout keeps what it did. At the end of every turn, crashed or not, it deletes checkpoints older than the newest full copy (checked against LangGraph's own rebuild, undone if that would change the history) and replaces the backup `/data/checkpoints.db.bak` with one rename. If the live file is ever torn, the next turn restores the backup and the owner is told. A crashed turn's reply tells the owner what broke. |
@@ -141,7 +141,7 @@ All are on the same Modal app. `status-api` and `inbox-api` have CORS open to an
 |---|---|
 | `VISION.md`, `memory/roadmap.json`, `actions/`, `logs/<date>.md` | The agent's own canonical record. It maintains these, and they win over everything derived. |
 | `memory/state.md`, `memory/decisions.md` | Where things stand right now, and the decisions log. |
-| `memory/knowledge/` | Compiled knowledge pages, including one per standing decision. The rules are in [`src/sudarshana/memory/schema.md`](src/sudarshana/memory/schema.md). Code regenerates `index.md` and `lint.md`. |
+| `memory/knowledge/` | Compiled pages follow the [built-in knowledge-management skill](src/sudarshana/skills/knowledge-management/SKILL.md). Code regenerates `index.md` and `lint.md`. |
 | `skills/` | The skills library. |
 | `checkpoints.db`, `checkpoints.db.bak` | The conversation thread, and its backup as of the last turn end. |
 | `llm-calls/` | One log entry for every model call. |

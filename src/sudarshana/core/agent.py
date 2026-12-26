@@ -7,7 +7,7 @@ from pathlib import Path
 from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 from sudarshana.core.messages import _final_message, _format_blurb, _timestamp
 from sudarshana.core.models import build_models
-from sudarshana.core.prompt import render_system_prompt
+from sudarshana.core.prompt import BUILTIN_SKILLS, render_system_prompt
 from sudarshana.core.tracing import _build_call_logger, _build_timing_handler
 from sudarshana.integrations.a2a import _a2a_log, _a2a_screen
 from sudarshana.integrations.broker import broker_register, broker_request
@@ -82,6 +82,22 @@ class TurnResult:
     outcome: str  # "done", STEP_LIMIT or CRASHED
 
 
+def _skills_middleware(backend):
+    from deepagents.middleware.skills import SkillsMiddleware
+
+    # The checkpointed thread would otherwise pin the first library forever.
+    class FreshSkillsMiddleware(SkillsMiddleware):
+        def before_agent(self, state, runtime, config):
+            state = {k: v for k, v in state.items() if k != "skills_metadata"}
+            return super().before_agent(state, runtime, config)
+
+    # Deep Agents resolves duplicate names in favor of the last source.
+    return FreshSkillsMiddleware(
+        backend=backend,
+        sources=[f"{VOLUME_PATH}/skills/", f"{BUILTIN_SKILLS.as_posix()}/"],
+    )
+
+
 def build_agent(deps) -> Agent:
     """Build the agent once per container; every turn reuses it."""
     agent = Agent(deps)
@@ -89,7 +105,6 @@ def build_agent(deps) -> Agent:
     from deepagents.backends import CompositeBackend, LocalShellBackend
     from deepagents.backends.filesystem import FilesystemBackend
     from deepagents.middleware.memory import MemoryMiddleware
-    from deepagents.middleware.skills import SkillsMiddleware
     from deepagents.middleware.summarization import SummarizationMiddleware
     from sudarshana.core.context import ContextSummarizationMiddleware
     from langchain_core.tools import tool
@@ -116,29 +131,7 @@ def build_agent(deps) -> Agent:
         system_prompt="[Static Context]\nKnowledge index (/data/memory/knowledge/index.md)\n{agent_memory}",
     )
 
-    # Skills library at /data/skills/ (README.md there documents the
-    # format). Same load-once-per-thread issue as memory, so rescan every
-    # turn. Upstream: langchain-ai/deepagents#5416 — drop once fixed.
-    class FreshSkillsMiddleware(SkillsMiddleware):
-        def before_agent(self, state, runtime, config):
-            state = {k: v for k, v in state.items() if k != "skills_metadata"}
-            return super().before_agent(state, runtime, config)
-
-    # Only when a skill actually exists. The middleware's own instructions
-    # ("no skills available yet", plus its how-to) ride on every model call
-    # and cost ~480 tokens to say the library is empty; /data/skills holds
-    # only its README. The scan runs once per container start, so a newly
-    # written skill is picked up at the next cold start, not mid-container.
-    skills_dir = Path(f"{VOLUME_PATH}/skills")
-    has_skills = any(skills_dir.glob("*/SKILL.md"))
-    skills_middleware = (
-        FreshSkillsMiddleware(
-            backend=FilesystemBackend(root_dir="/"),
-            sources=[f"{VOLUME_PATH}/skills/"],
-        )
-        if has_skills
-        else None
-    )
+    skills_middleware = _skills_middleware(FilesystemBackend(root_dir="/"))
 
     @tool
     def search_web(query: str) -> str:
@@ -453,7 +446,7 @@ def build_agent(deps) -> Agent:
     main_middleware = [
         *fallback,
         memory_middleware,
-        *([skills_middleware] if skills_middleware else []),
+        skills_middleware,
         TodoListMiddleware(),
         agent.a2a,
         summarization(),
