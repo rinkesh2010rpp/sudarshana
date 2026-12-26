@@ -154,12 +154,12 @@ All are on the same Modal app. `status-api` and `inbox-api` have CORS open to an
 
 The [knowledge package](src/sudarshana/memory/knowledge/) shares a Markdown
 parser across the title index, structural lint and reference checks. Turn-end
-maintenance refreshes the index and structural findings when pages change.
-The first budget-approved hourly turn each day (`OWNER_TIMEZONE`) also checks
-references before the agent runs. Both runtimes use the same hook.
+maintenance refreshes the index and runs both checks when pages change.
+The first budget-approved hourly turn each day (`OWNER_TIMEZONE`) also runs
+both checks before the agent starts, even if only the sources changed.
 
-`memory/knowledge/lint.md` keeps the current structural findings and the last
-dated reference snapshot. Later edits preserve that snapshot until the next scan.
+`memory/knowledge/lint.md` reports both checks from the same parsed pages.
+An edit or manual rebuild leaves the daily schedule intact.
 The scanner uses the local `sudarshana` checkout's `origin/main` without fetching,
 plus available Python tools and gateway JS/JSX under the data root. It checks
 recognizable paths and identifier mentions. The agent evaluates the claims.

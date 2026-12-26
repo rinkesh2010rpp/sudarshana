@@ -60,13 +60,13 @@ def test_scan_uses_origin_main_and_local_tools(root, tmp_path):
 
 def test_unreadable_checkout_reports_incomplete_and_can_retry(root, monkeypatch):
     assert knowledge.refresh_references() == 2
-    assert "(incomplete)" in (root / "lint.md").read_text(encoding="utf-8")
+    assert "References — incomplete" in (root / "lint.md").read_text(encoding="utf-8")
     monkeypatch.setattr(freshness, "check_references", lambda pages, data: [])
     assert knowledge.refresh_references(force=True) == 0
     assert "No missing references." in (root / "lint.md").read_text(encoding="utf-8")
 
 
-def test_first_eligible_turn_each_local_day_and_snapshot_survives_edits(root, monkeypatch):
+def test_edits_recheck_both_sections_without_consuming_daily_scan(root, monkeypatch):
     class Clock(datetime):
         hour = 7
 
@@ -79,25 +79,34 @@ def test_first_eligible_turn_each_local_day_and_snapshot_survives_edits(root, mo
     calls = []
 
     def scan(pages, data):
-        calls.append(data)
-        return ["missing path logs/missing.md"]
+        calls.append(pages[0]["title"])
+        return ["missing path logs/missing.md"] if "missing.md" in pages[0]["evidence"] else []
 
     monkeypatch.setattr(freshness, "check_references", scan)
     knowledge._maintain_knowledge()
-    assert calls == []
-    knowledge.refresh_references()
-    page = root / "concepts/test.md"
-    page.write_text("# New title", encoding="utf-8")
-    knowledge._maintain_knowledge(force=True)
-    knowledge.refresh_references()
-    assert calls == [root.parent.parent]
-    report = (root / "lint.md").read_text(encoding="utf-8")
-    assert "2026-12-25 (1 finding" in report and "missing path logs/missing.md" in report
-    assert "no 'Evidence:'" in report
-    Clock.hour = 8
+    assert calls == ["Test claim"]
+    knowledge._maintain_knowledge()
+    assert len(calls) == 1
     knowledge.refresh_references()
     assert len(calls) == 2
-    assert "2026-12-26 (1 finding" in (root / "lint.md").read_text(encoding="utf-8")
+    assert "missing path logs/missing.md" in (root / "lint.md").read_text(encoding="utf-8")
+    page = root / "concepts/test.md"
+    page.write_text("# New title", encoding="utf-8")
+    import os
+    stamp = (root / "index.md").stat().st_mtime_ns + 1_000_000
+    os.utime(page, ns=(stamp, stamp))
+    knowledge._maintain_knowledge()
+    knowledge.refresh_references()
+    assert calls == ["Test claim", "Test claim", "New title"]
+    report = (root / "lint.md").read_text(encoding="utf-8")
+    assert "Last scheduled check: 2026-12-25" in report
+    assert "No missing references." in report and "missing path logs/missing.md" not in report
+    assert "no 'Evidence:'" in report
+    Clock.hour = 8
+    knowledge._maintain_knowledge(force=True)
+    knowledge.refresh_references()
+    assert len(calls) == 5
+    assert "Last scheduled check: 2026-12-26" in (root / "lint.md").read_text(encoding="utf-8")
 
 
 def test_removing_last_page_clears_index(root):

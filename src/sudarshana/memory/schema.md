@@ -150,9 +150,9 @@ failure.
 
 ### Freshness check (first cycle of each day)
 
-The runtime checks references before the first eligible scheduled turn each
-day. Read both sections of `lint.md`. Structural issues refresh on edits.
-Reference findings describe the dated scan. Verify missing paths and identifiers
+The runtime runs structural and reference checks together after page changes
+and before the first eligible scheduled turn each day. Read both sections of
+`lint.md`. Verify missing paths and identifiers
 against the source before updating or superseding claims. Report incomplete
 checks separately. A resolved reference cannot establish that a claim is true.
 
