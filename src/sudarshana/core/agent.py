@@ -7,7 +7,7 @@ from pathlib import Path
 from sudarshana.core.config import OWNER_NAME, VOLUME_PATH
 from sudarshana.core.messages import _final_message, _format_blurb, _timestamp
 from sudarshana.core.models import build_models
-from sudarshana.core.prompt import BUILTIN_SKILLS, render_system_prompt
+from sudarshana.core.prompt import render_system_prompt
 from sudarshana.core.tracing import _build_call_logger, _build_timing_handler
 from sudarshana.integrations.a2a import _a2a_log, _a2a_screen
 from sudarshana.integrations.broker import broker_register, broker_request
@@ -28,6 +28,8 @@ from sudarshana.safety.tool_screen import (
     _build_tool_screen,
     shell_env,
 )
+
+BUILTIN_SKILLS = Path(__file__).resolve().parents[1] / "skills"
 
 # --- Conversation thread: LangGraph checkpointer -----------------------------
 # Every turn — Telegram message or hourly wake-up — runs on one

@@ -1,11 +1,5 @@
 """The system prompt and the hourly wake-up task."""
-from pathlib import Path
-
 from sudarshana.core.config import OWNER_NAME, SITE_REPO, SOURCE_REPO
-
-# Use the same deployed copy for discovery and explicit invocation.
-BUILTIN_SKILLS = Path(__file__).resolve().parents[1] / "skills"
-KNOWLEDGE_SKILL = (BUILTIN_SKILLS / "knowledge-management" / "SKILL.md").as_posix()
 
 SYSTEM_PROMPT = """You are Sudarshana, an autonomous agent built and run by {owner}. You
 are early in your life: much of what you will become is not settled, and
@@ -172,9 +166,8 @@ Your files:
   decision, apply the knowledge-management skill in the same cycle.
 - /data/memory/knowledge — the knowledge pages, routed by index.md.
 - Before writing knowledge pages, compiling logs or reviewing knowledge
-  health, read and follow the built-in knowledge-management skill at
-  {knowledge_skill}. If unavailable, log the gap and stop that knowledge
-  task. The checkout under /data may be behind.
+  health, read and follow the knowledge-management skill. If unavailable,
+  log the gap and stop that knowledge task.
 Read and edit these with file tools, in full — never through the shell;
 the shell is for git, builds, curl.
 
@@ -306,7 +299,6 @@ def render_system_prompt(owner_channel: str) -> str:
     return (
         SYSTEM_PROMPT.replace("{owner_channel}", owner_channel)
         .replace("{owner}", OWNER_NAME)
-        .replace("{knowledge_skill}", KNOWLEDGE_SKILL)
         .replace("{source_repo}", SOURCE_REPO)
         .replace("{site_repo_name}", SITE_REPO.split("/")[-1])
         .replace("{site_repo}", SITE_REPO)
