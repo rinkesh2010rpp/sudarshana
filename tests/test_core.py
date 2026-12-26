@@ -36,22 +36,44 @@ def test_prompt_names_the_owner_channel_twice():
 
 def test_rendered_prompt_has_no_placeholders_left():
     rendered = prompt.render_system_prompt("Telegram")
-    for name in ("owner_channel", "owner", "schema_path", "source_repo", "site_repo", "site_repo_name"):
+    for name in ("owner_channel", "owner", "knowledge_skill", "source_repo", "site_repo", "site_repo_name"):
         assert "{" + name + "}" not in rendered
     assert f"github.com/{prompt.SOURCE_REPO} — your own source" in rendered
 
 
-def test_prompt_points_at_the_schema_that_shipped_with_the_code():
-    """Not the agent's /data checkout, which can be behind the running code."""
-    from pathlib import Path
-
-    from sudarshana.memory import knowledge
-
-    shipped = Path(knowledge.__file__).resolve().with_name("schema.md")
-    assert Path(prompt.SCHEMA_PATH) == shipped and shipped.is_file()
+def test_prompt_invokes_knowledge_management_by_name():
     rendered = prompt.render_system_prompt("Telegram")
-    assert prompt.SCHEMA_PATH in rendered
-    assert "src/sudarshana/memory/schema.md" not in rendered.replace(prompt.SCHEMA_PATH, "")
+    assert "read and follow the knowledge-management skill" in rendered
+    assert "SKILL.md" not in rendered
+    assert "knowledge-management skill in the same cycle" in rendered
+    assert "knowledge-management skill specifies" in rendered
+    assert "knowledge-management skill to review both sections" in rendered
+
+
+def test_bundled_skill_wins_and_volume_skills_refresh(tmp_path, monkeypatch):
+    from pathlib import Path
+    from deepagents.backends.filesystem import FilesystemBackend
+    from sudarshana.core import agent
+
+    def write_skill(root, name, text):
+        folder = tmp_path / root / "skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(text, encoding="utf-8")
+
+    shipped = agent.BUILTIN_SKILLS / "knowledge-management/SKILL.md"
+    write_skill("app", "knowledge-management", shipped.read_text(encoding="utf-8"))
+    monkeypatch.setattr(agent, "VOLUME_PATH", "/data")
+    monkeypatch.setattr(agent, "BUILTIN_SKILLS", Path("/app/skills"))
+    (tmp_path / "data/skills").mkdir(parents=True)
+    middleware = agent._skills_middleware(FilesystemBackend(root_dir=tmp_path, virtual_mode=True))
+    initial = middleware.before_agent({}, None, {})
+    assert [s["name"] for s in initial["skills_metadata"]] == ["knowledge-management"]
+    for name in ("knowledge-management", "example"):
+        write_skill("data", name, f"---\nname: {name}\ndescription: Volume copy\n---\n")
+    updated = middleware.before_agent(initial, None, {})
+    skills = {s["name"]: s for s in updated["skills_metadata"]}
+    assert skills["example"]["description"] == "Volume copy"
+    assert skills["knowledge-management"]["path"] == "/app/skills/knowledge-management/SKILL.md"
 
 
 def test_tool_constitution_names_the_owner():
