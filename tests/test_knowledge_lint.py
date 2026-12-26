@@ -130,7 +130,7 @@ def _page_body(paragraph, stem):
 
 def test_a_decision_page_leads_the_index_until_it_is_superseded(tmp_path, monkeypatch):
     """A page in a folder the code doesn't know is left out of the index with
-    no warning, so the folder schema.md names has to be one the code reads."""
+    no warning, so the skill's folder names must match the parser."""
     root = tmp_path / "knowledge"
     for folder in ("concepts", "decisions"):
         (root / folder).mkdir(parents=True)

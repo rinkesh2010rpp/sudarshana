@@ -4,7 +4,7 @@ from typing import TypedDict
 
 # In index order: decisions first, so standing rules are the first thing read.
 KNOWLEDGE_TYPES = ("decisions", "concepts", "system", "built", "lessons")
-# schema.md "May not contain": change history inside a page body — "★ CORRECTED",
+# The knowledge-management skill keeps change history out of page bodies — "★ CORRECTED",
 # "EXTENDED", "SUPERSEDED" notes, or "fixed 12-15:". History belongs in log.md
 # and the day's log; a page states only what is true now, and an UPDATE bumps
 # its Updated date. Found only by reading a page against the spec (12-15 14:0x).
