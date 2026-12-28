@@ -86,7 +86,7 @@ Other agent ──► a2a_api ──spawn──► a2a_message ─────�
 |---|---|
 | Model | Built in `core/models.py`. OpenRouter through `ChatOpenRouter` (`USE_OPENROUTER=1`, `OPENROUTER_MODEL`): reasoning is sent back on later calls, and there is no provider pinning. With `USE_SELF_HOSTED=1`, a self-hosted llama.cpp server (Bonsai 2.5 today) is the main model and OpenRouter takes any call it fails (`ModelFallbackMiddleware`, also on the subagent and the summarizer). The self-hosted client keeps the model's reasoning for the logs but never sends it back (the prompt stays append-only, so Bonsai never re-reads past dropped thinking), trusts only `LLM_CA_CERT`, moves mid-thread system messages to user notes (Qwen-family templates refuse them), and shrinks the context limits to the server's window. |
 | Backend | `LocalShellBackend` rooted at `/data`. The shell env is `os.environ` minus the model/telegram/webhook secrets (`SHELL_WITHHELD_SECRETS`) and every `MODAL_*` variable, so `modal` commands there have no access and the agent can't deploy itself; `GITHUB_TOKEN` and the other system vars stay. This only blocks a naive env dump — the parent process still holds the secrets (readable via `/proc`), so it is not isolation. Middleware artifacts also go to the Volume. |
-| Memory | `/data/memory/state.md` and the knowledge `index.md` are reloaded into the system message on every turn. |
+| Memory | The system prompt includes the knowledge index as `[Static Context]`. Each turn appends a `[Dynamic Context]` snapshot with the time, inbox, open asks, roadmap focus and current state when available. |
 | Skills | The agent scans `/data/skills/` and bundled skills each turn. Bundled skills take precedence on name conflicts. |
 | Todos | `write_todos` (`TodoListMiddleware`). |
 | Summarization | Compacts the thread and keeps the last ~8K. On OpenRouter alone: at ~70K, profile capped at 128K input. On the self-hosted server: at 60% of `LLM_CONTEXT_TOKENS`, capped at 90%. |
@@ -149,6 +149,18 @@ All are on the same Modal app. `status-api` and `inbox-api` have CORS open to an
 | `visitor-inbox.db` | The visitor inbox. |
 | `budget/tanks.json`, `budget/events.jsonl` | The spend tanks' balances, and the latest skips, throttles and blocks (shown on `/control`). |
 | `sudarshana/`, `sudarshana-gateway/` | The agent's working checkouts of its repos. |
+
+### How the agent uses memory
+
+The agent rewrites `memory/state.md` each cycle with pointers to current work.
+Only the latest snapshot guides the next turn. For durable knowledge, the
+model sees the full `memory/knowledge/index.md` with page paths and titles
+grouped by type. It opens relevant pages to check claims against their
+evidence and follows superseded entries to their replacements.
+
+The original records take precedence over both summaries. The agent records
+standing decisions in `memory/decisions.md` and updates knowledge in the same
+cycle. It compiles closed logs during idle cycles.
 
 ### Knowledge checks
 
