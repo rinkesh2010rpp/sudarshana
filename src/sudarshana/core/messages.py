@@ -23,7 +23,7 @@ def _content_text(m) -> str:
 def _final_message(messages: list) -> str:
     """The agent's last spoken message — the final AIMessage with real
     content. Falls back to a marker so a silent turn still sends something
-    back rather than nothing (the full trace is in the modal logs)."""
+    back rather than nothing (the full trace is in the runtime logs)."""
     for m in reversed(messages):
         if type(m).__name__ != "AIMessage":
             continue
@@ -35,7 +35,7 @@ def _final_message(messages: list) -> str:
 
 def _format_blurb(messages: list) -> str:
     """Render the full message trace (every model turn and tool call/result)
-    as plain text for the modal logs — the full record behind the one-line
+    as plain text for the runtime logs — the full record behind the one-line
     reply."""
     lines = []
     for m in messages:
