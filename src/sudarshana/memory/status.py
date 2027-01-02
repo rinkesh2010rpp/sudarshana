@@ -1,9 +1,9 @@
-"""Status center: deterministic turn-event writer on the shared status Dict."""
+"""Status center: deterministic turn-event writer on the shared status store."""
 import time
 
 # --- status-center: deterministic event writer + read-only API ---------------
-# A named modal.Dict shared by the writer (agent containers) and the public,
-# read-only API (mounts no volume). State:
+# The turn writer and read-only API share a named modal.Dict on Modal
+# or an in-process DictKV on the server. Keys:
 #   * current       — idle / running-* + since
 #   * current_trace — per-turn events, reset each turn
 #   * history       — the last STATUS_HISTORY_LIMIT turn summaries (/api/events)
@@ -12,17 +12,14 @@ import time
 STATUS_DICT_NAME = "sudarshana-status"
 STATUS_HISTORY_LIMIT = 50
 # Closed turn:* records are pruned at turn-end by the timestamp in their key.
-# The overview verdict covers 24 h, so 36 h of records is margin — and it is
-# the record count that costs, not the store size: every read of this Dict is
-# one gRPC message per entry (~8 ms warm), so 102 records made the panel's
-# verdict ~1 s and every turn's bookkeeping ~9 s. Sized for a cron every
-# 30 min (~2.2 turns/hour): 28 h (~62 records) keeps the 24 h verdict whole
-# with a little margin. The hourly cron needs about half that.
+# Keep 28 hours to give the 24-hour overview a four-hour margin.
+# On Modal each entry costs a gRPC round trip (~8 ms warm). At 102 records
+# the verdict took ~1 s and turn bookkeeping took ~9 s.
 STATUS_RECORDS_TTL_SECONDS = 28 * 3600
 # Belt-and-braces cap for a burst of turns, applied oldest-first by key after
 # the age prune. Never the primary rule: the panel needs 24 h, not N records.
-# Above a busy day's 24 h (up to 48 scheduled turns plus messages), or it would cut
-# into the window the verdict reads.
+# Leave room for 24 hourly turns plus messages before the cap cuts into
+# the overview window.
 STATUS_RECORDS_KEEP = 90
 # An unclosed record older than this can't be a live turn — it's a zombie from a
 # turn that died before _status_turn_end, and must not be handed `current`.

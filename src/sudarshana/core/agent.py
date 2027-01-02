@@ -564,9 +564,8 @@ def run_turn(agent: Agent, message: str, trigger: str, turn_key: str | None = No
         # Rebuild index.md / lint.md if the turn changed any knowledge
         # page — before the caller's storage commit, so they land with it.
         _maintain_knowledge()
-    # Full trace of this turn to the modal logs for debugging (the thread
-    # holds every earlier turn too, so start at this turn's message); only
-    # the agent's final message is the reply.
+    # Print this turn's trace to stdout. The checkpoint may include earlier
+    # turns, so start at the current request. Only the final message is sent.
     msgs = result.get("messages", [])
     start = max(
         (i for i, m in enumerate(msgs) if type(m).__name__ == "HumanMessage" and m.content == message),
